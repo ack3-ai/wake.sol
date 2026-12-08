@@ -35,18 +35,36 @@ print(res.call_trace)          # decoded, colored call tree
 assert res.success
 ```
 
+## Use as a dependency
+
+There is no published release yet. A project that tests its programs with
+Wake.sol installs it as a git dependency, pinned to a commit, in its
+`pyproject.toml`:
+
+```toml
+dependencies = [
+    "wake.sol @ git+https://github.com/ack3-ai/wake.sol@<commit sha>",
+]
+```
+
+`uv sync` then builds the engine from source in Rust's **release** profile,
+which is what you want for testing and fuzzing. The build needs a Rust
+toolchain (1.89+, the floor the `solana-*` crates set) alongside Python 3.10+,
+and takes a few minutes the first time; later syncs reuse it. Commit the
+project's `uv.lock`, so everyone on the project, and CI, runs the same
+Wake.sol build.
+
 ## Build from source
 
-There is no published release yet, so install from a checkout. The package is a
-Rust/pyo3 extension built with [maturin](https://www.maturin.rs/), so a Rust
-toolchain (1.89+, the floor the `solana-*` crates set) is needed alongside
-Python 3.10+.
+To work on Wake.sol itself, build it from a checkout. The package is a
+Rust/pyo3 extension built with [maturin](https://www.maturin.rs/), with the
+same toolchain requirements as above.
 
 ```bash
-uv sync                    # create .venv and install the Python dependencies
+uv sync                              # create .venv and install the Python dependencies
 uv pip install maturin
-uv run maturin develop     # build the native extension + install editable
-uv run pytest -q           # run the suite
+uv run maturin develop --release     # build the native extension + install editable
+uv run pytest -q                     # run the suite
 ```
 
 The same thing in a plain venv, without uv:
@@ -54,9 +72,15 @@ The same thing in a plain venv, without uv:
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install maturin
-maturin develop
+maturin develop --release
 pytest -q
 ```
+
+> **Always pass `--release` unless you are editing Wake.sol's Rust code.**
+> `maturin develop` and `maturin build` default to Rust's debug profile. That
+> engine is unoptimised and runs tests more than 10× slower, so never
+> benchmark or fuzz with it. Plain `maturin develop` (debug) compiles faster
+> and only pays off for quick edit–test cycles on Wake.sol's own Rust code.
 
 A few end-to-end tests drive the small on-chain programs under `programs/`, and
 **skip** unless that program's `.so` is built (each skip message names the
@@ -73,10 +97,10 @@ keep its source paths, so build `native-counter` with:
 cd programs/native-counter && cargo build-sbf --disable-remap-cwd
 ```
 
-`maturin develop --release` builds an optimized extension instead — worth it for
-long fuzzing campaigns. To get a wheel rather than an editable install,
-`maturin build --release` writes one to `target/wheels/`, installable with
-`pip install` anywhere the interpreter matches.
+To get a wheel rather than an editable install, `maturin build --release`
+writes one to `target/wheels/`, installable with `pip install` anywhere the
+interpreter matches. Leave out `--release` there too and the wheel holds the
+slow debug engine.
 
 ## What you get
 

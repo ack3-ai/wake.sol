@@ -4,12 +4,24 @@
 
 ## Install / build
 
-The package is a Rust/pyo3 extension built with [maturin](https://www.maturin.rs/). In the project venv:
+**In a project that tests its programs**, add Wake.sol as a git dependency pinned to a commit in `pyproject.toml`:
+
+```toml
+dependencies = [
+    "wake.sol @ git+https://github.com/ack3-ai/wake.sol@<commit sha>",
+]
+```
+
+`uv sync` builds the engine in Rust's release profile (it needs a Rust toolchain, 1.89+) and installs it into the project's `.venv`. Commit `uv.lock`, so everyone on the project, and CI, runs the same build.
+
+**To work on Wake.sol itself**, build it from a checkout with [maturin](https://www.maturin.rs/). In the checkout's venv:
 
 ```bash
-.venv/bin/maturin develop      # build the native extension + install editable
-.venv/bin/python -m pytest -q  # run the suite
+.venv/bin/maturin develop --release   # build the native extension + install editable
+.venv/bin/python -m pytest -q         # run the suite
 ```
+
+> **Warning:** without `--release`, maturin builds Rust's debug profile: an unoptimised engine that runs tests more than 10× slower. Never benchmark or fuzz with it. Plain `maturin develop` only helps with quick edit–test cycles on Wake.sol's own Rust code.
 
 Use the project interpreter (`.venv/bin/python`) for everything. The CLI entry point is `wake-sol` (e.g. `wake-sol test`, `wake-sol gen`).
 
