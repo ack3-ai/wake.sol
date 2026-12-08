@@ -19,7 +19,7 @@ Two precedence rules make this predictable:
 
 ## Offline replay (CI)
 
-With `offline=True` (or no `url`), nothing touches the network: state is served from the cache, and a **cache miss is a hard error** (never a silent empty account). This is how a forked scenario runs in CI — commit the cache, replay hermetically:
+With `offline=True` (or no `url`), nothing touches the network: state is served from the cache, and a **cache miss is a hard error** (never a silent empty account). This is how a forked scenario runs in CI — commit the cache, replay hermetically (when to commit the cache and when to ignore it: [§1 Project layout](01-getting-started.md#the-fork-cache-commit-or-ignore)):
 
 ```python
 svm = LiteSVM()

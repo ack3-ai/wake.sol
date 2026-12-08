@@ -16,7 +16,7 @@ assert res.success
 
 ## Contents
 
-- **[1 · Getting started](01-getting-started.md)** — install, the global `svm`, fund an account, send your first transaction, read the result.
+- **[1 · Getting started](01-getting-started.md)** — install, project layout and `.gitignore`, the global `svm`, fund an account, send your first transaction, read the result.
 - **[2 · Accounts](02-accounts.md)** — the `Account` handle: existence vs. keypair, creating/viewing/deriving, reading state, funding, labels.
 - **[3 · Transactions](03-transactions.md)** — `account.tx(...)` / `account.simulate(...)`, the signing model (`signers=`), v0 transactions (`lookup_tables=`), and the `TransactionResult`.
 - **[4 · Call traces](04-call-traces.md)** — the decoded instruction tree, per-node program logs, errors, and Rich rendering.
