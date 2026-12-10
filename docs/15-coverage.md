@@ -242,7 +242,7 @@ Tracing appends the register file on every executed instruction, in the JIT as w
 | 80,343 | 14.7 µs | 477 µs | 33× |
 | 160,343 | 22.5 µs | 943 µs | 42× |
 
-(SVM engine time per transaction, `sigverify` off. With signature verification on — the default — its ~35 µs dwarfs everything below about 10k CU, so the same runs read 1.1× to 20×.)
+(SVM engine time per transaction, `sigverify` off. With signature verification on (a plain `LiteSVM()`'s default; off under pytest), its ~35 µs dwarfs everything below about 10k CU, so the same runs read 1.1× to 20×.)
 
 Memory follows the same shape: ~96 bytes per executed instruction, held for the lifetime of a transaction, so a 1.4M-CU transaction can peak north of 100 MB.
 
