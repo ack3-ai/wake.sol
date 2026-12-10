@@ -102,7 +102,9 @@ class FuzzTest:
         can re-issue the same action without tripping litesvm's
         ``AlreadyProcessed`` dedup (litesvm has no moving blockhash, so identical
         txs would otherwise collide on signature). Pass ``transaction_history=True``
-        to keep the dedup — e.g. when auditing replay/idempotency; with it off a
+        (and set ``svm.sigverify = True`` in ``pre_sequence``: litesvm only
+        dedups while ``sigverify`` is on) to keep the dedup — e.g. when auditing
+        replay/idempotency; with it off a
         byte-identical tx can apply twice, which a real cluster forbids. The
         pytest plugin restores the SVM's ``True`` default before the next test,
         so this never leaks. See ``docs/05-svm-and-sysvars.md``.

@@ -36,7 +36,7 @@ The plugin turns it off again before the next test. A `LiteSVM()` you construct 
 
 ### Transaction history & duplicate transactions
 
-`transaction_history` controls litesvm's per-**signature** deduplication. A transaction's signature is fixed by its message (instructions + accounts + recent blockhash) and signers, so two *byte-identical* transactions have the *same* signature. With history on, the second is rejected as `AlreadyProcessed`; with it off, it runs again.
+`transaction_history` controls litesvm's per-**signature** deduplication. A transaction's signature is fixed by its message (instructions + accounts + recent blockhash) and signers, so two *byte-identical* transactions have the *same* signature. With history on, the second is rejected as `AlreadyProcessed`; with it off, it runs again. litesvm only checks while `sigverify` is on, so a duplicate-rejection test under pytest also sets `svm.sigverify = True`.
 
 **The default differs by context — this is deliberate, and the subtle part:**
 

@@ -134,7 +134,7 @@ FuzzTest.run(sequences_count, flows_count, *, transaction_history=False)
 
 Call it from inside an ordinary pytest test, so the plugin's per-test reset, seeding, and `--attach` all apply. `sequences_count × flows_count` is roughly your total action budget; more sequences = more independent starting points, more flows = deeper single runs.
 
-> `transaction_history` defaults to `False` here — the *opposite* of a plain `LiteSVM` — so a fuzzer can re-issue byte-identical transactions without tripping litesvm's `AlreadyProcessed` dedup. This is subtle; see [§5 → Transaction history](05-svm-and-sysvars.md#transaction-history--duplicate-transactions). Pass `transaction_history=True` to keep the dedup (e.g. when auditing replay).
+> `transaction_history` defaults to `False` here — the *opposite* of a plain `LiteSVM` — so a fuzzer can re-issue byte-identical transactions without tripping litesvm's `AlreadyProcessed` dedup. This is subtle; see [§5 → Transaction history](05-svm-and-sysvars.md#transaction-history--duplicate-transactions). Pass `transaction_history=True` and set `svm.sigverify = True` in `pre_sequence` to keep the dedup (e.g. when auditing replay); litesvm skips it while `sigverify` is off.
 >
 > Signature verification is off as well: the pytest plugin turns it off before every test ([§5 → Signature verification](05-svm-and-sysvars.md#signature-verification)). With both off, `tx` skips signing entirely. A flow that marks the wrong account as signer then still succeeds, so check that a finding's transaction is signed by accounts the actor really controls, or set `svm.sigverify = True` in `pre_sequence` to keep real signing for the whole run.
 >
