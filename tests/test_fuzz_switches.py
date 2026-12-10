@@ -40,6 +40,7 @@ def test_1_defaults():
 
 
 def test_2_real_signing_in_pre_sequence():
+    assert svm.transaction_history is True  # test_1 left it False; the plugin restored it
     seen.clear()
     SigningProbe.run(2, 3, transaction_history=True)
     assert seen and set(seen) == {(True, True)}
