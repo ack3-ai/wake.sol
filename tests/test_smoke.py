@@ -299,6 +299,7 @@ def test_instruction():
 
 
 def test_account_tx_requires_keypair():
+    svm.sigverify = True  # off by default under pytest, which allows a keyless payer
     payer = Account(Pubkey(7))  # bare address, no keypair
     ix = svm.system.transfer(1, from_=Pubkey(7), to=Pubkey(8))
     try:
@@ -641,6 +642,12 @@ def test_sigverify_flag():
     assert LiteSVM(sigverify=False).sigverify is False
 
 
+def test_sigverify_off_by_default_under_pytest():
+    # The plugin turns signature verification off before every test; a plain
+    # LiteSVM() outside pytest keeps litesvm's default (on).
+    assert svm.sigverify is False
+
+
 def test_sigverify_setter():
     alice = Account.new()
     svm.airdrop(alice, 1_000_000_000)
@@ -663,7 +670,8 @@ def test_tx_allows_missing_signer_when_sigverify_off():
     bob = Account.new()
     assert not stranger.can_sign
 
-    # sigverify on (default): can't resolve a key for `stranger` -> raises
+    # sigverify on: can't resolve a key for `stranger` -> raises
+    svm.sigverify = True
     with pytest.raises(ValueError, match="no keypair known"):
         payer.tx(svm.system.transfer(2_000_000, from_=stranger, to=bob))
 
@@ -683,6 +691,7 @@ def test_tx_allows_keyless_fee_payer_when_sigverify_off():
     bob = Account.new()
     assert not funder.can_sign
 
+    svm.sigverify = True
     with pytest.raises(ValueError, match="fee payer account has no keypair"):
         funder.tx(svm.system.transfer(1_000_000, from_=funder, to=bob))
 
@@ -733,9 +742,9 @@ def test_tx_still_signs_when_history_on_and_sigverify_off():
 
 
 def test_tx_signs_for_real_when_sigverify_on():
-    # With sigverify on (the default), a keypair-holding fee payer still produces a
-    # real, non-placeholder signature — the fast path must not touch this mode.
-    assert svm.sigverify is True
+    # With sigverify on, a keypair-holding fee payer still produces a real,
+    # non-placeholder signature — the fast path must not touch this mode.
+    svm.sigverify = True
     payer = Account.new()
     svm.airdrop(payer, 1_000_000_000)
     bob = Account.new()

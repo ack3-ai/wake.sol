@@ -453,8 +453,12 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     base_seed = item.config.stash[_SEED_KEY]
     svm = wake_sol.svm
     # Restore default config, then wipe all accounts — a pristine SVM per test.
-    if not svm.sigverify:
-        svm.sigverify = True
+    # Signature verification is OFF in every test, as in Solidity test tools
+    # and Mollusk/Trident: it costs ~35 us per transaction, often more than the
+    # program. A test that needs real signing sets `svm.sigverify = True` (in a
+    # fuzz test: in `pre_sequence`); it is reset here before the next test.
+    if svm.sigverify:
+        svm.sigverify = False
     if not svm.blockhash_check:
         svm.blockhash_check = True
     if not svm.transaction_history:

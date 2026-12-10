@@ -18,11 +18,25 @@ svm.blockhash_check = False     # skip recent-blockhash check
 svm.transaction_history = False # allow duplicate (byte-identical) transactions
 ```
 
-Handy for fuzzing (e.g. submitting txs with deliberately wrong signers). Each is also a constructor keyword (`LiteSVM(sigverify=False, …)`), toggles in place preserving account state, and — under pytest — resets to its default (`True` for all three) before each test.
+Each is also a constructor keyword (`LiteSVM(sigverify=False, …)`) and toggles in place, preserving account state. A `LiteSVM` starts with all three on. Under pytest the plugin resets the global `svm` before each test to `sigverify=False`, `blockhash_check=True` and `transaction_history=True`, whatever the previous test set; `svm.reset()` keeps the current values.
+
+### Signature verification
+
+Under pytest, signature verification is **off by default**, in unit tests and fuzz tests alike. This matches Solidity test tools, where a test acts as any address without signing, and Solana fuzzers such as Mollusk and Trident. It is the biggest speed setting: verifying signatures costs about 35 µs per transaction, often more than the program's own execution ([§15](15-coverage.md)), and with `transaction_history` also off (as inside `FuzzTest.run`), `tx` skips ed25519 signing entirely.
+
+The program's own signer checks still run: they read the instruction's signer flags, not the signatures. What changes is `tx`: it no longer refuses a required signer whose key the harness doesn't hold, and fills in a placeholder signature instead ([§3](03-transactions.md)). So a test or flow that marks the wrong account as signer sends a transaction no real cluster would accept, and can report a false finding or prove an attack that needs a key the attacker doesn't have.
+
+Turn real signing on where that matters, such as a proof of concept that must show the attack is possible with the attacker's own keys:
+
+```python
+svm.sigverify = True          # in a test body; in a fuzz test, in pre_sequence
+```
+
+The plugin turns it off again before the next test. A `LiteSVM()` you construct yourself starts with it on.
 
 ### Transaction history & duplicate transactions
 
-`transaction_history` controls litesvm's per-**signature** deduplication. A transaction's signature is fixed by its message (instructions + accounts + recent blockhash) and signers, so two *byte-identical* transactions have the *same* signature. With history on, the second is rejected as `AlreadyProcessed`; with it off, it runs again.
+`transaction_history` controls litesvm's per-**signature** deduplication. A transaction's signature is fixed by its message (instructions + accounts + recent blockhash) and signers, so two *byte-identical* transactions have the *same* signature. With history on, the second is rejected as `AlreadyProcessed`; with it off, it runs again. litesvm only checks while `sigverify` is on, so a duplicate-rejection test under pytest also sets `svm.sigverify = True`.
 
 **The default differs by context — this is deliberate, and the subtle part:**
 

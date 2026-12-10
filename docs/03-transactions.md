@@ -46,7 +46,7 @@ Two independent things:
 
    If none yields a key, `tx`/`simulate` raises `no keypair known for required signer <addr>; pass it via signers=`.
 
-   **Except with `sigverify` off.** When the bound SVM has `svm.sigverify = False`, an unresolvable key — the fee payer included — is no longer an error: that signature slot is left as a placeholder and the runtime accepts it. That is how you send a transaction as an account you hold no key for, to exercise a program's own signer checks (see [§5](05-svm-and-sysvars.md)).
+   **Except with `sigverify` off**, which is the default under pytest ([§5](05-svm-and-sysvars.md#signature-verification)). When the bound SVM has `svm.sigverify = False`, an unresolvable key — the fee payer included — is no longer an error: that signature slot is left as a placeholder and the runtime accepts it. That is how you send a transaction as an account you hold no key for, to exercise a program's own signer checks. It also means a test that marks the wrong account as signer still passes; set `svm.sigverify = True` in a test that must prove the signers hold their keys.
 
 So `signers=` is a **fallback supply of keys** for a required signer the harness can't otherwise resolve. Because created signing accounts auto-register, you usually don't need it:
 

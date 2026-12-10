@@ -1066,7 +1066,8 @@ class Account:
 
 def default_svm() -> LiteSVM:
     """Return the process-global default SVM, created once on first access
-    (with sigverify and blockhash checks on)."""
+    (with sigverify and blockhash checks on). Under pytest the plugin turns
+    `sigverify` off before every test."""
     ...
 
 # --- precompile signing primitives (used by the ed25519/secp256k1/secp256r1
