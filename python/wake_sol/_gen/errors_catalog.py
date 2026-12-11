@@ -133,7 +133,10 @@ _SYSTEM_ERRORS = (
     (8, "NonceUnexpectedBlockhashValue", "specified nonce does not match stored nonce"),
 )
 
-# SPL Token classic variants (0..=19); Token-2022 shares these and adds more.
+# SPL Token `TokenError`. Codes 0..=19 are classic SPL Token's; Token-2022
+# (program@v10.0.0, `interface/src/error.rs`) shares them and adds 20..=68.
+# Classic Token only ever raises the first block (`_TOKEN_CLASSIC_MAX`).
+_TOKEN_CLASSIC_MAX = 19
 _TOKEN_ERRORS = (
     (0, "NotRentExempt", "lamport balance below rent-exempt threshold"),
     (1, "InsufficientFunds", "insufficient funds"),
@@ -155,6 +158,56 @@ _TOKEN_ERRORS = (
     (17, "AccountFrozen", "account is frozen"),
     (18, "MintDecimalsMismatch", "the provided decimals value different from the mint decimals"),
     (19, "NonNativeNotSupported", "instruction does not support non-native tokens"),
+    # Token-2022 only
+    (20, "ExtensionTypeMismatch", "extension type does not match already existing extensions"),
+    (21, "ExtensionBaseMismatch", "extension does not match the base type provided"),
+    (22, "ExtensionAlreadyInitialized", "extension already initialized on this account"),
+    (23, "ConfidentialTransferAccountHasBalance", "an account can only be closed if its confidential balance is zero"),
+    (24, "ConfidentialTransferAccountNotApproved", "account not approved for confidential transfers"),
+    (25, "ConfidentialTransferDepositsAndTransfersDisabled", "account not accepting deposits or transfers"),
+    (26, "ConfidentialTransferElGamalPubkeyMismatch", "ElGamal public key mismatch"),
+    (27, "ConfidentialTransferBalanceMismatch", "balance mismatch"),
+    (28, "MintHasSupply", "mint has non-zero supply. Burn all tokens before closing the mint"),
+    (29, "NoAuthorityExists", "no authority exists to perform the desired operation"),
+    (30, "TransferFeeExceedsMaximum", "transfer fee exceeds maximum of 10,000 basis points"),
+    (31, "MintRequiredForTransfer", "mint required for this account to transfer tokens, use `transfer_checked` or `transfer_checked_with_fee`"),
+    (32, "FeeMismatch", "calculated fee does not match expected fee"),
+    (33, "FeeParametersMismatch", "fee parameters associated with zero-knowledge proofs do not match fee parameters in mint"),
+    (34, "ImmutableOwner", "the owner authority cannot be changed"),
+    (35, "AccountHasWithheldTransferFees", "an account can only be closed if its withheld fee balance is zero, harvest fees to the mint and try again"),
+    (36, "NoMemo", "no memo in previous instruction; required for recipient to receive a transfer"),
+    (37, "NonTransferable", "transfer is disabled for this mint"),
+    (38, "NonTransferableNeedsImmutableOwnership", "non-transferable tokens can't be minted to an account without immutable ownership"),
+    (39, "MaximumPendingBalanceCreditCounterExceeded", "the total number of `Deposit` and `Transfer` instructions to an account cannot exceed the associated `maximum_pending_balance_credit_counter`"),
+    (40, "MaximumDepositAmountExceeded", "deposit amount exceeds maximum limit"),
+    (41, "CpiGuardSettingsLocked", "CPI Guard cannot be enabled or disabled in CPI"),
+    (42, "CpiGuardTransferBlocked", "CPI Guard is enabled, and a program attempted to transfer user funds via CPI without using a delegate"),
+    (43, "CpiGuardBurnBlocked", "CPI Guard is enabled, and a program attempted to burn user funds via CPI without using a delegate"),
+    (44, "CpiGuardCloseAccountBlocked", "CPI Guard is enabled, and a program attempted to close an account via CPI without returning lamports to owner"),
+    (45, "CpiGuardApproveBlocked", "CPI Guard is enabled, and a program attempted to approve a delegate via CPI"),
+    (46, "CpiGuardSetAuthorityBlocked", "CPI Guard is enabled, and a program attempted to add or replace an authority via CPI"),
+    (47, "CpiGuardOwnerChangeBlocked", "account ownership cannot be changed while CPI Guard is enabled"),
+    (48, "ExtensionNotFound", "extension not found in account data"),
+    (49, "NonConfidentialTransfersDisabled", "non-confidential transfers disabled"),
+    (50, "ConfidentialTransferFeeAccountHasWithheldFee", "an account can only be closed if the confidential withheld fee is zero"),
+    (51, "InvalidExtensionCombination", "a mint or an account is initialized to an invalid combination of extensions"),
+    (52, "InvalidLengthForAlloc", "extension allocation with overwrite must use the same length"),
+    (53, "AccountDecryption", "failed to decrypt a confidential transfer account"),
+    (54, "ProofGeneration", "failed to generate proof"),
+    (55, "InvalidProofInstructionOffset", "an invalid proof instruction offset was provided"),
+    (56, "HarvestToMintDisabled", "harvest of withheld tokens to mint is disabled"),
+    (57, "SplitProofContextStateAccountsNotSupported", "split proof context state accounts not supported for instruction"),
+    (58, "NotEnoughProofContextStateAccounts", "not enough proof context state accounts provided"),
+    (59, "MalformedCiphertext", "ciphertext is malformed"),
+    (60, "CiphertextArithmeticFailed", "ciphertext arithmetic failed"),
+    (61, "PedersenCommitmentMismatch", "Pedersen commitment mismatch"),
+    (62, "RangeProofLengthMismatch", "range proof length mismatch"),
+    (63, "IllegalBitLength", "illegal transfer amount bit length"),
+    (64, "FeeCalculation", "fee calculation failed"),
+    (65, "IllegalMintBurnConversion", "Withdraw / Deposit not allowed for confidential-mint-burn"),
+    (66, "InvalidScale", "invalid scale for scaled ui amount"),
+    (67, "MintPaused", "transferring, minting, and burning is paused on this mint"),
+    (68, "PendingBalanceNonZero", "key rotation attempted while pending balance is not zero"),
 )
 
 # --------------------------------------------------------------------------- #
@@ -206,6 +259,21 @@ def _emit_coded_msg(base: str, doc: str, table: tuple) -> str:
     classes = [f"class {n}({base}):\n    code = {c}\n    msg = {m!r}" for c, n, m in table]
     entries = [(c, n) for c, n, _ in table]
     return _catalog_module(base, doc, classes, "BY_CODE", "int", entries)
+
+
+def _emit_token() -> str:
+    """The token catalog, plus ``CLASSIC_BY_CODE``: the subset classic SPL Token
+    can raise. ``BY_CODE`` (every code) is Token-2022's table."""
+    text = _emit_coded_msg(
+        "TokenError",
+        "SPL Token / Token-2022 error catalog (token-2022 program@v10.0.0 `error.rs`).",
+        _TOKEN_ERRORS)
+    return text + (
+        "\n\n#: The codes classic SPL Token raises (0..="
+        f"{_TOKEN_CLASSIC_MAX}); Token-2022 raises every code in ``BY_CODE``.\n"
+        "CLASSIC_BY_CODE: dict[int, type[TokenError]] = {\n"
+        f"    code: cls for code, cls in BY_CODE.items() if code <= {_TOKEN_CLASSIC_MAX}\n"
+        "}\n")
 
 
 def _emit_init() -> str:
@@ -261,8 +329,7 @@ def _planned_outputs() -> dict[Path, str]:
         cat / "anchor.py": _emit_anchor(),
         cat / "system.py": _emit_coded_msg(
             "SystemProgramError", "Native System Program error catalog.", _SYSTEM_ERRORS),
-        cat / "token.py": _emit_coded_msg(
-            "TokenError", "SPL Token / Token-2022 error catalog.", _TOKEN_ERRORS),
+        cat / "token.py": _emit_token(),
         base: _fill_member_blocks(base.read_text()),
     }
 

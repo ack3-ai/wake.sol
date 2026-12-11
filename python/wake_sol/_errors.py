@@ -63,6 +63,7 @@ from ._errors_catalog.anchor import BY_CODE as _ANCHOR_BY_CODE
 from ._errors_catalog.solana import BY_NAME as _SOLANA_BY_NAME
 from ._errors_catalog.system import BY_CODE as _SYSTEM_BY_CODE
 from ._errors_catalog.token import BY_CODE as _TOKEN_BY_CODE
+from ._errors_catalog.token import CLASSIC_BY_CODE as _TOKEN_CLASSIC_BY_CODE
 
 ANCHOR_USER_ERROR_OFFSET = 6000
 
@@ -88,8 +89,10 @@ _attach_leaves()
 # Originating-program address (base58) -> that program's {code: class} table.
 _BUILTIN_BY_PROGRAM: dict[str, dict[int, type]] = {
     str(SYSTEM_PROGRAM_ID): _SYSTEM_BY_CODE,
-    str(TOKEN_PROGRAM_ID): _TOKEN_BY_CODE,
-    str(TOKEN_2022_PROGRAM_ID): _TOKEN_BY_CODE,  # base variants shared with SPL Token
+    # Classic Token raises only 0..=19; a code past that from it stays
+    # UnknownError instead of being read as a Token-2022-only variant.
+    str(TOKEN_PROGRAM_ID): _TOKEN_CLASSIC_BY_CODE,
+    str(TOKEN_2022_PROGRAM_ID): _TOKEN_BY_CODE,  # 0..=19 shared, then extensions
 }
 
 

@@ -31,6 +31,8 @@ assert acc.exists and acc.lamports == ...          # served from ./fork-cache
 
 The typical loop: run the scenario **once online** to populate the cache, then switch to `offline=True` for repeatable runs.
 
+An offline replay only works if the scenario touches the same addresses it recorded. `Account.new()` keypairs come from `wake_sol.random`, so they change with the seed. Create the scenario's actors with `Account.named("alice", lamports)` instead, whose address depends only on the name ([§2](02-accounts.md)). To give an actor tokens of a mainnet mint whose authority you do not hold (USDC, say), use `svm.deal_token(alice, USDC_MINT, amount)` ([§2](02-accounts.md#token-balances-and-state)).
+
 ## Auditing your own build: `exclude`
 
 `exclude` lists program IDs to treat as *not on mainnet*. For each: its bytecode is **not** forked (you deploy your own build with `add_program`), and any account it **owns** starts **blank**. So the audited program reinitializes from scratch while its real mainnet dependencies fork in around it, untouched:

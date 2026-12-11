@@ -13,6 +13,8 @@ from wake_sol._errors import TransactionFailed
 from wake_sol._precompiles import PrecompileInstruction, SignedMessage
 from wake_sol._programs.system import System
 from wake_sol._programs.token import Token
+from wake_sol._programs.token_2022 import Token2022
+from wake_sol._token_state import TokenAccount, TokenMint
 
 #: The decoded-return-value type carried by `Instruction` / `TransactionResult`.
 #: Covariant (so `Instruction[u64]` is-an `Instruction[object]` — required for the
@@ -545,10 +547,19 @@ class LiteSVM:
     @property
     def token(self) -> type[Token]:
         """The built-in SPL Token builder — the *class* from
-        `wake_sol._programs.token`, not an instance (see `system`). It targets
-        classic Token; Token-2022 shares the same base instruction set for
-        *decoding* (both program ids register it), but this builder's
-        `program_id` is classic Token."""
+        `wake_sol._programs.token`, not an instance (see `system`). Its
+        `program_id` is classic Token; for Token-2022 use `token_2022`, which
+        has the same base builders plus the extension ones."""
+        ...
+
+    @property
+    def token_2022(self) -> type[Token2022]:
+        """The built-in Token-2022 builder — the *class* from
+        `wake_sol._programs.token_2022`, not an instance (see `system`). It
+        subclasses `Token`, so every base builder (and `ata_address` /
+        `create_ata`) targets Token-2022, and adds the extension builders and
+        the `mint_len` / `account_len` size helpers. Code written against
+        `svm.token` runs unchanged against `svm.token_2022`."""
         ...
 
     @property
@@ -604,6 +615,35 @@ class LiteSVM:
     def airdrop(self, address: AddressLike, lamports: int) -> TransactionResult:
         """**Cheatcode.** Credit `lamports` to `address` (mints lamports),
         returning the resulting transaction."""
+        ...
+
+    def token_account(self, address: AddressLike) -> TokenAccount:
+        """Decode the token account at `address`: base fields (mint, owner,
+        amount, delegate, state, …), the common Token-2022 extensions as typed
+        fields, and every extension's raw bytes in `extensions`. The program
+        (SPL Token or Token-2022) is detected from the owner; any other owner
+        raises `ValueError`."""
+        ...
+
+    def token_mint(self, address: AddressLike) -> TokenMint:
+        """Decode the mint at `address`: supply, decimals, authorities, the
+        common Token-2022 extensions as typed fields (transfer fee, pausable,
+        default account state, metadata, …) and every extension's raw bytes
+        in `extensions`. Any owner other than the two token programs raises
+        `ValueError`."""
+        ...
+
+    def deal_token(
+        self, owner: AddressLike, mint: AddressLike, amount: int, adjust_supply: bool = True
+    ) -> Account:
+        """**Cheatcode.** Set `owner`'s balance of `mint` to `amount` and return
+        the associated token account. A missing account is first created with
+        the real ATA instruction (so Token-2022 sizing and required extensions
+        are right), paid by a fixed internal payer; then only the `amount`
+        bytes are written, keeping every extension. With `adjust_supply`
+        (default) the mint's supply moves by the same difference, so supply
+        invariants hold. Works for both token programs and on forks. The
+        native (wrapped SOL) mints raise `NotImplementedError`."""
         ...
 
     def set_account(
@@ -846,6 +886,14 @@ class Account:
         The keypair is derived from the harness's global RNG
         (`wake_sol.random`), not OS entropy, so it is reproducible from the
         base `--seed`."""
+        ...
+
+    @staticmethod
+    def named(name: str, lamports: int = 0, svm: LiteSVM | None = ...) -> Account:
+        """An account whose keypair is derived from `name`, so its address is
+        the same on every run (a recorded fork cache already contains it).
+        Does not draw from `wake_sol.random`. Labels the account `name`; a
+        non-zero `lamports` is airdropped."""
         ...
 
     @staticmethod

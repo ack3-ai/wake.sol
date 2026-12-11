@@ -124,8 +124,9 @@ def _option_value(args: list[str], name: str) -> Optional[str]:
 )
 @click.option(
     "-S", "--seed", "seeds", multiple=True, type=str,
-    help="Per-worker base seed (hex), repeatable. Remaining workers get a "
-         "random seed. Only used with -P.",
+    help="Base seed (hex). Without -P, the run's base seed (pytest's --seed); "
+         "give it once. With -P, repeatable: one per worker, in order; the "
+         "remaining workers get a random seed.",
 )
 @click.option(
     "--dist", type=click.Choice(["uniform", "duplicated"]), default="duplicated",
@@ -155,14 +156,14 @@ def test(
     """Run tests with pytest.
 
     The wake_sol pytest plugin (auto-loaded) resets the global SVM and
-    reseeds `random` before each test. Pass `--seed <hex>` for a fixed base
-    seed; all arguments are forwarded to pytest.
+    reseeds `random` before each test. Pass `--seed <hex>` (`-S`) for a fixed
+    base seed; every other argument is forwarded to pytest.
 
     With `-P N`, tests run across N worker processes (one server + N workers,
     all forked). `--dist duplicated` (default) runs every test in every worker
     with a distinct seed — N fuzzing runs in parallel; `--dist uniform` shards
-    the tests for wall-clock speed. Use `-S <hex>` (repeatable) to pin
-    per-worker seeds; the rest are random.
+    the tests for wall-clock speed. With `-P`, `--seed`/`-S <hex>` is
+    repeatable and pins per-worker seeds in order; the rest are random.
 
     `--attach`/`-d` drops into an interactive ipdb post-mortem on failure (and
     on `breakpoint()`); under `-P` the failing worker negotiates with your
@@ -178,7 +179,20 @@ def test(
         # Single-process: exactly the historical thin pytest.main wrapper.
         # --attach maps onto the entry-point plugin's --attach pytest option
         # (--attach-first is a no-op without workers).
+        # The CLI's own -S/--seed option takes `--seed`, so hand it on to the
+        # plugin's --seed here; otherwise pytest would pick a random base seed.
+        if len(seeds) > 1:
+            raise click.UsageError(
+                f"--seed/-S was given {len(seeds)} times; more than one seed "
+                "needs -P (one seed per worker)")
         args = list(pytest_args)
+        if seeds:
+            try:
+                bytes.fromhex(seeds[0])
+            except ValueError:
+                raise click.BadParameter(f"{seeds[0]!r} is not hex",
+                                         param_hint="'--seed' / '-S'")
+            args = ["--seed", seeds[0], *args]
         if attach:
             args.append("--attach")
         sys.exit(pytest.main(args))

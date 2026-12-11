@@ -769,6 +769,16 @@ impl PyLiteSVM {
         Ok(module.getattr("Token")?.unbind())
     }
 
+    /// Builder namespace for Token-2022 instructions (Python builder in
+    /// `wake_sol._programs.token_2022`): every `token` builder sent to
+    /// Token-2022, plus the extension builders. Returns the class — see `system`.
+    #[getter]
+    fn token_2022(slf: Bound<'_, PyLiteSVM>) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._programs.token_2022")?;
+        Ok(module.getattr("Token2022")?.unbind())
+    }
+
     /// Builder namespace for the official Address Lookup Table program
     /// instructions (`create` / `extend` / `deactivate` / `close` / `freeze`).
     /// These go through the real ALT program (not a cheatcode); to just get a
@@ -892,6 +902,42 @@ impl PyLiteSVM {
     ) -> PyResult<Py<PyTxResult>> {
         let address = PyPubkey::new(address)?;
         deliver(py, tx_result_from(self.inner.airdrop(&address.inner, lamports), None))
+    }
+
+    /// Decode the token account at `address` (SPL Token or Token-2022, detected
+    /// from its owner), extensions included. Implemented in
+    /// `wake_sol._token_state`.
+    fn token_account(slf: Bound<'_, PyLiteSVM>, address: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._token_state")?;
+        Ok(module.call_method1("token_account", (slf, address))?.unbind())
+    }
+
+    /// Decode the mint at `address` (SPL Token or Token-2022, detected from its
+    /// owner), extensions included. Implemented in `wake_sol._token_state`.
+    fn token_mint(slf: Bound<'_, PyLiteSVM>, address: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._token_state")?;
+        Ok(module.call_method1("token_mint", (slf, address))?.unbind())
+    }
+
+    /// **Cheatcode.** Set `owner`'s balance of `mint` to `amount`, creating the
+    /// associated token account first if it is missing. With `adjust_supply`
+    /// the mint's supply moves by the same difference. Implemented in
+    /// `wake_sol._token_state`.
+    #[pyo3(signature = (owner, mint, amount, adjust_supply = true))]
+    fn deal_token(
+        slf: Bound<'_, PyLiteSVM>,
+        owner: &Bound<'_, PyAny>,
+        mint: &Bound<'_, PyAny>,
+        amount: u64,
+        adjust_supply: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._token_state")?;
+        Ok(module
+            .call_method1("deal_token", (slf, owner, mint, amount, adjust_supply))?
+            .unbind())
     }
 
     /// **Cheatcode.** Overwrite the account at `address` with the given fields —

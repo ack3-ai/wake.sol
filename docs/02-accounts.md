@@ -5,7 +5,7 @@
 `Account` is a **handle to the account at an address** in an SVM — the lens through which you read that account's state and, when it holds a keypair, act as fee payer / signer. Two things the name elides:
 
 - **It need not exist on-chain.** Every address has an account *slot*; "doesn't exist" just means empty / not-yet-created. Check `exists`; `lamports` reads 0 for such a slot, while `data` / `owner` / `executable` / `rent_epoch` raise until the account is funded.
-- **It may or may not hold a private key.** It can sign only when created with a keypair (`Account.new()` / `Account.from_secret()`); a bare-address view or a PDA is read/inspect-only (`can_sign == False`).
+- **It may or may not hold a private key.** It can sign only when created with a keypair (`Account.new()` / `Account.named()` / `Account.from_secret()`); a bare-address view or a PDA is read/inspect-only (`can_sign == False`).
 
 ## Creating / viewing / deriving
 
@@ -13,6 +13,7 @@
 from wake_sol import Account, Pubkey, svm
 
 a = Account.new()                       # fresh keypair → can sign
+n = Account.named("alice", sol(1))      # keypair derived from the name → can sign
 b = Account.from_secret(secret_bytes)   # known 64-byte secret → can sign
 v = Account(some_pubkey)                # bare-address view → cannot sign
 pda, bump = Account.find_program_address([b"seed", a], program_id)
@@ -21,6 +22,8 @@ pda2 = Account.create_program_address([b"seed", a, bytes([bump])], program_id)
 ```
 
 A **seed** is raw bytes (`bytes` / `bytearray` / `memoryview`), or a `Pubkey` / `Account` contributing its 32 address bytes — so `a`, `a.pubkey` and `a.pubkey.to_bytes()` are interchangeable in that list. Unlike everywhere else an address is accepted, `str` and `int` are **refused** here: as a seed, `"vault"` means the UTF-8 literal rather than base58, and a small `int` means an index or bump rather than a 32-byte address, so guessing would quietly derive a *different, perfectly valid* PDA instead of raising. Spell it out — `b"vault"` for a literal, `Pubkey(x)` for an address.
+
+`Account.new()` draws its keypair from `wake_sol.random`, so it is reproducible from the seed but changes when the seed does. `Account.named(name, lamports=0)` instead derives the keypair from `name` alone, without touching `wake_sol.random`: the same name gives the same address in every run, every process and every SVM. Use it for accounts a [fork cache](13-forking.md) must already contain, or any address a test needs to be stable. It also sets `label = name`, and airdrops `lamports` if they are non-zero.
 
 All of these bind to the global `svm` unless you pass `svm=other` (see [§5](05-svm-and-sysvars.md)). Keypairs created via `Account.new()`/`from_secret()` are remembered process-wide, so the harness can sign for them automatically later (see [§3](03-transactions.md)).
 
@@ -85,6 +88,41 @@ svm.set_account(pda, lamports=svm.minimum_balance_for_rent_exemption(len(data)),
 ```
 
 Make an account rent-exempt with `svm.minimum_balance_for_rent_exemption(space)` (see [§5](05-svm-and-sysvars.md)).
+
+## Token balances and state
+
+The token builders (`svm.token`, `svm.token_2022`, [§7](07-programs-and-addresses.md)) only build instructions. Reading a mint or token account, and setting a token balance, sit next to `svm.airdrop`:
+
+```python
+acct = svm.token_account(ata)     # -> TokenAccount
+acct.mint, acct.owner, acct.amount, acct.delegate, acct.delegated_amount
+acct.state, acct.frozen, acct.close_authority, acct.is_native
+
+m = svm.token_mint(mint)          # -> TokenMint
+m.supply, m.decimals, m.mint_authority, m.freeze_authority
+
+ata = svm.deal_token(alice, mint, 1_000 * 10**6)   # set alice's balance; returns her ATA
+```
+
+Both readers work for SPL Token and Token-2022; the program is taken from the account's owner, and any other owner raises `ValueError`. For Token-2022 they also return the common extensions as typed fields (`None`, or `False`/`0`, when the extension is absent):
+
+| `TokenMint` | `TokenAccount` |
+|---|---|
+| `transfer_fee_config` (both fees, their epochs, authorities, `withheld_amount`) | `withheld_amount` (fees waiting to be harvested) |
+| `paused`, `pause_authority` | `cpi_guard`, `memo_required` |
+| `default_account_state` | `immutable_owner`, `non_transferable` |
+| `metadata_pointer`, `metadata` (name, symbol, uri, update authority, additional fields) | |
+| `permanent_delegate`, `mint_close_authority`, `non_transferable` | |
+
+`extensions` holds every extension's raw value bytes by `ExtensionType`, so an uncommon one is still readable. `transfer_fee_config.fee(amount, epoch=None)` gives the fee Token-2022 withholds from a transfer of `amount`: it picks the older or newer fee by epoch (default: the SVM's current epoch) and rounds as the program's `calculate_fee` does (ceiling, capped at the maximum):
+
+```python
+cfg = svm.token_mint(mint).transfer_fee_config
+alice.tx(T.transfer_checked(amount, 6, source=a, mint=mint, destination=b, authority=alice))
+assert svm.token_account(b).amount == before + amount - cfg.fee(amount)
+```
+
+**`svm.deal_token(owner, mint, amount, adjust_supply=True)`** is a cheatcode, like Foundry's `deal`: it sets `owner`'s balance in their associated token account to `amount`. If the account is missing it is first created with the real ATA instruction, so a Token-2022 account gets the size and extensions the mint requires (`ImmutableOwner`, `TransferFeeAmount`, …). The fee is paid by a fixed internal account, not by `owner`, which needs no lamports. Only the 8 amount bytes are then written; every extension is kept. With `adjust_supply` (the default) the mint's supply moves by the same difference, so supply invariants keep holding. It also works on a [fork](13-forking.md), for example to give an account mainnet USDC whose mint authority you do not hold. Pass `adjust_supply=False` to leave the supply untouched. The native (wrapped SOL) mints raise `NotImplementedError`: their balance is backed by lamports, so fund the account and send `sync_native` instead.
 
 ## Labels
 
