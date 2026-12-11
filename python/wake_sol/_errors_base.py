@@ -310,80 +310,9 @@ class SystemProgramError(ProgramError):
 
 
 class TokenError(ProgramError):
-    """An error from the SPL Token program (its ``TokenError`` enum); Token-2022
-    shares these base variants."""
-
-    if TYPE_CHECKING:
-        # >>>GEN:token>>>
-        from ._errors_catalog.token import (
-            NotRentExempt as NotRentExempt,
-            InsufficientFunds as InsufficientFunds,
-            InvalidMint as InvalidMint,
-            MintMismatch as MintMismatch,
-            OwnerMismatch as OwnerMismatch,
-            FixedSupply as FixedSupply,
-            AlreadyInUse as AlreadyInUse,
-            InvalidNumberOfProvidedSigners as InvalidNumberOfProvidedSigners,
-            InvalidNumberOfRequiredSigners as InvalidNumberOfRequiredSigners,
-            UninitializedState as UninitializedState,
-            NativeNotSupported as NativeNotSupported,
-            NonNativeHasBalance as NonNativeHasBalance,
-            InvalidInstruction as InvalidInstruction,
-            InvalidState as InvalidState,
-            Overflow as Overflow,
-            AuthorityTypeNotSupported as AuthorityTypeNotSupported,
-            MintCannotFreeze as MintCannotFreeze,
-            AccountFrozen as AccountFrozen,
-            MintDecimalsMismatch as MintDecimalsMismatch,
-            NonNativeNotSupported as NonNativeNotSupported,
-            ExtensionTypeMismatch as ExtensionTypeMismatch,
-            ExtensionBaseMismatch as ExtensionBaseMismatch,
-            ExtensionAlreadyInitialized as ExtensionAlreadyInitialized,
-            ConfidentialTransferAccountHasBalance as ConfidentialTransferAccountHasBalance,
-            ConfidentialTransferAccountNotApproved as ConfidentialTransferAccountNotApproved,
-            ConfidentialTransferDepositsAndTransfersDisabled as ConfidentialTransferDepositsAndTransfersDisabled,
-            ConfidentialTransferElGamalPubkeyMismatch as ConfidentialTransferElGamalPubkeyMismatch,
-            ConfidentialTransferBalanceMismatch as ConfidentialTransferBalanceMismatch,
-            MintHasSupply as MintHasSupply,
-            NoAuthorityExists as NoAuthorityExists,
-            TransferFeeExceedsMaximum as TransferFeeExceedsMaximum,
-            MintRequiredForTransfer as MintRequiredForTransfer,
-            FeeMismatch as FeeMismatch,
-            FeeParametersMismatch as FeeParametersMismatch,
-            ImmutableOwner as ImmutableOwner,
-            AccountHasWithheldTransferFees as AccountHasWithheldTransferFees,
-            NoMemo as NoMemo,
-            NonTransferable as NonTransferable,
-            NonTransferableNeedsImmutableOwnership as NonTransferableNeedsImmutableOwnership,
-            MaximumPendingBalanceCreditCounterExceeded as MaximumPendingBalanceCreditCounterExceeded,
-            MaximumDepositAmountExceeded as MaximumDepositAmountExceeded,
-            CpiGuardSettingsLocked as CpiGuardSettingsLocked,
-            CpiGuardTransferBlocked as CpiGuardTransferBlocked,
-            CpiGuardBurnBlocked as CpiGuardBurnBlocked,
-            CpiGuardCloseAccountBlocked as CpiGuardCloseAccountBlocked,
-            CpiGuardApproveBlocked as CpiGuardApproveBlocked,
-            CpiGuardSetAuthorityBlocked as CpiGuardSetAuthorityBlocked,
-            CpiGuardOwnerChangeBlocked as CpiGuardOwnerChangeBlocked,
-            ExtensionNotFound as ExtensionNotFound,
-            NonConfidentialTransfersDisabled as NonConfidentialTransfersDisabled,
-            ConfidentialTransferFeeAccountHasWithheldFee as ConfidentialTransferFeeAccountHasWithheldFee,
-            InvalidExtensionCombination as InvalidExtensionCombination,
-            InvalidLengthForAlloc as InvalidLengthForAlloc,
-            AccountDecryption as AccountDecryption,
-            ProofGeneration as ProofGeneration,
-            InvalidProofInstructionOffset as InvalidProofInstructionOffset,
-            HarvestToMintDisabled as HarvestToMintDisabled,
-            SplitProofContextStateAccountsNotSupported as SplitProofContextStateAccountsNotSupported,
-            NotEnoughProofContextStateAccounts as NotEnoughProofContextStateAccounts,
-            MalformedCiphertext as MalformedCiphertext,
-            CiphertextArithmeticFailed as CiphertextArithmeticFailed,
-            PedersenCommitmentMismatch as PedersenCommitmentMismatch,
-            RangeProofLengthMismatch as RangeProofLengthMismatch,
-            IllegalBitLength as IllegalBitLength,
-            FeeCalculation as FeeCalculation,
-            IllegalMintBurnConversion as IllegalMintBurnConversion,
-            InvalidScale as InvalidScale,
-            MintPaused as MintPaused,
-            PendingBalanceNonZero as PendingBalanceNonZero,
-        )
-        # <<<GEN:token<<<
+    """Any error from SPL Token or Token-2022 — the shared base of the two
+    programs' own bases, ``Token.Error`` and ``Token2022.Error``, which are
+    siblings. The named errors live on the builder classes, scoped to the program
+    that raises them: ``Token.InsufficientFunds`` (classic, codes 0..=19) and
+    ``Token2022.InsufficientFunds`` / ``Token2022.MintPaused`` (0..=68) are
+    different classes. Catch ``TokenError`` to match either program."""
