@@ -52,7 +52,7 @@ wake-sol test -P 4 -S 3d4ad2957d262442 -S a1f0c39b7712de08 tests/
 | `-P, --proc N` | Run across N workers. Bare `-P` (no number) uses one worker per CPU. Omit entirely for single-process. |
 | `--dist duplicated` | *(default)* Every worker runs every test — N seeds, N runs. |
 | `--dist uniform` | Shard the collected tests into contiguous slices across workers — wall-clock speed. |
-| `-S, --seed <hex>` | Pin a worker's base seed (repeatable). Remaining workers are seeded randomly. |
+| `-S, --seed <hex>` | Pin a worker's base seed (repeatable). Remaining workers are seeded randomly. Without `-P`, give it once: it is the run's base seed, as with `pytest --seed`. |
 | `-d, --attach` | Drop into an interactive ipdb post-mortem on failure (and on `breakpoint()`). See [Interactive debugging](#interactive-debugging-under--p). Mutually exclusive with `--attach-first`. |
 | `--attach-first` | Stream worker 0's output live to the console (the rest go to their logs) and never prompt. Mutually exclusive with `--attach`. |
 
