@@ -84,8 +84,6 @@ T.disable_required_memo_transfers(*, account, owner)
 
 CPI guard and required memos are separate enable/disable builders with no boolean argument, because on the wire *enable* is 0 and *disable* is 1. A transfer into a memo-required account must follow a Memo-program instruction in the same transaction (`MEMO_PROGRAM_ID`).
 
-Each builder class also carries its program's errors, as a generated program's class does. Match them with `must_fail(Token2022.MintPaused)`, `must_fail(Token.InsufficientFunds)`, or `must_fail(Token2022.Error)` for any Token-2022 error. The two programs' classes are distinct, so use the class of the program you sent to. See [Token and Token-2022 errors](11-errors.md#token-and-token-2022-errors).
-
 Sizing a mint with extensions is the error-prone part, so it is computed for you. `mint_len` / `account_len` take `ExtensionType`s and return the data length Token-2022 expects (82 / 165 with none):
 
 ```python

@@ -113,43 +113,11 @@ def test_freeze_and_thaw(tok):
     a, b = open_ata(tok, admin, alice, mint, 10), open_ata(tok, admin, bob, mint)
     admin.tx(tok.freeze_account(account=a, mint=mint, authority=admin))
     assert svm.token_account(a).frozen
-    with must_fail(tok.AccountFrozen):
+    with must_fail(TokenError.AccountFrozen):
         alice.tx(tok.transfer_checked(1, DEC, source=a, mint=mint, destination=b,
                                       authority=alice))
     admin.tx(tok.thaw_account(account=a, mint=mint, authority=admin))
     assert svm.token_account(a).state == AccountState.Initialized
-
-
-@BOTH
-def test_errors_match_only_the_raising_program(tok):
-    # The same InsufficientFunds (code 1), raised on chain by each program,
-    # matches that program's class and TokenError, never the other program's.
-    other = T22 if tok is svm.token else svm.token
-    admin, alice, bob = funded(), funded(), funded()
-    mint = make_mint(tok, admin)
-    a, b = open_ata(tok, admin, alice, mint, 5), open_ata(tok, admin, bob, mint)
-
-    def overdraw(n):
-        alice.tx(tok.transfer_checked(n, DEC, source=a, mint=mint, destination=b,
-                                      authority=alice))
-
-    with must_fail(tok.InsufficientFunds) as e:
-        overdraw(6)
-    assert e.value is not None
-    assert type(e.value) is tok.InsufficientFunds and e.value.code == 1
-    with must_fail(tok.Error):
-        overdraw(7)
-    with must_fail(TokenError):
-        overdraw(8)
-    # the other program's class does not match: must_fail re-raises the error
-    with pytest.raises(tok.InsufficientFunds):
-        with must_fail(other.InsufficientFunds):
-            overdraw(9)
-    with pytest.raises(tok.InsufficientFunds):
-        with must_fail(other.Error):
-            overdraw(10)
-    with must_fail(1):               # a bare code still matches either program
-        overdraw(11)
 
 
 @BOTH
@@ -329,7 +297,7 @@ def test_cpi_guard_and_memo_transfer_toggle():
     acct = svm.token_account(b)
     assert acct.cpi_guard and acct.memo_required
 
-    with must_fail(T22.NoMemo):
+    with must_fail(TokenError.NoMemo):
         alice.tx(T22.transfer_checked(1, DEC, source=a, mint=mint, destination=b,
                                       authority=alice))
     memo = Instruction(MEMO_PROGRAM_ID, [AccountMeta(alice, True, False)], b"hi")

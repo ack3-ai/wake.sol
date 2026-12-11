@@ -248,11 +248,11 @@ def test_token_error_attributed_behind_precompile():
     transfer = svm.token.transfer_checked(
         1, 0, source=src, mint=mint, destination=dst, authority=owner)
 
-    with pytest.raises(Token.InsufficientFunds) as e0:            # ix0 baseline
+    with pytest.raises(TokenError.InsufficientFunds) as e0:            # ix0 baseline
         payer.tx(transfer)
     assert e0.value.code == 1
 
     # behind ed25519 at ix1: still the specific Token error (was UnknownError)
-    with pytest.raises(Token.InsufficientFunds) as e1:
+    with pytest.raises(TokenError.InsufficientFunds) as e1:
         payer.tx(ed25519.verify(a.sign(b"x")), transfer)
     assert e1.value.code == 1 and e1.value.instruction_index == 1

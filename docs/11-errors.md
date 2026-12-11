@@ -37,9 +37,7 @@ TransactionFailed
 ├── SolanaError          native runtime errors (InvalidAccountData, InsufficientFundsForRent, …)
 ├── ProgramError         a program's own Custom(code) error
 │   ├── SystemProgramError    (code 0 = AccountAlreadyInUse, 1 = ResultWithNegativeLamports, …)
-│   ├── TokenError            either token program (see below)
-│   │   ├── Token.Error       classic SPL Token: Token.InsufficientFunds, …
-│   │   └── Token2022.Error   Token-2022: Token2022.InsufficientFunds, Token2022.MintPaused, …
+│   ├── TokenError            (SPL Token + Token-2022; see below)
 │   └── <YourProgramError>    generated / registered program errors
 ├── AnchorError          the Anchor framework range (2000–2999, 3000–…)
 └── UnknownError         a code matched by nobody — surfaced bare, never invented
@@ -63,48 +61,25 @@ The same `Custom(code)` means different things in different programs, so resolut
 ```python
 # code 0, but a different named error depending on which program failed:
 #   System  -> SystemProgramError.AccountAlreadyInUse
-#   Token   -> Token.NotRentExempt
+#   Token   -> TokenError.NotRentExempt
 ```
 
 A code no catalog claims (and that isn't in the Anchor range) resolves to `UnknownError` with the raw `.code` — the harness refuses to guess.
 
 ### Token and Token-2022 errors
 
-Each token program's errors sit on its builder class, the same way a generated program's do (`MyProgram.TooSmall`, `MyProgram.Error`). The class names the program that raised the error:
+`TokenError` carries every code of Token-2022's `TokenError` enum (program@v10.0.0): 0–19, which SPL Token and Token-2022 share, and Token-2022's own 20–68. Match them by name:
 
 ```python
-from wake_sol import Token, Token2022, TokenError
-
-with must_fail(Token.InsufficientFunds):               # classic SPL Token only
-    alice.tx(svm.token.transfer_checked(...))
-with must_fail(Token2022.InsufficientFunds):           # Token-2022 only
+with must_fail(TokenError.InsufficientFunds):          # 1, from either program
+    alice.tx(tok.transfer_checked(...))
+with must_fail(TokenError.MintPaused):                 # 67, Token-2022 only
     alice.tx(svm.token_2022.transfer_checked(...))
-with must_fail(Token2022.MintPaused):                  # 67, Token-2022 only
-    alice.tx(svm.token_2022.transfer_checked(...))
-with must_fail(Token2022.CpiGuardTransferBlocked):     # 42, raised inside a CPI
+with must_fail(TokenError.CpiGuardTransferBlocked):    # 42
     alice.tx(my_program.withdraw(...))
-
-with must_fail(Token.Error):       # any classic SPL Token error
-    ...
-with must_fail(Token2022.Error):   # any Token-2022 error
-    ...
-with must_fail(TokenError):        # any error from either token program
-    ...
 ```
 
-`svm.token` and `svm.token_2022` are these classes, so `svm.token_2022.MintPaused` is the same class. `SplTokenError` and `Token2022Error` are exported aliases of `Token.Error` and `Token2022.Error`.
-
-Codes 0–19 exist in both programs under the same names, but as different classes. `Token.InsufficientFunds` does not match an `InsufficientFunds` raised by Token-2022, and `Token2022.InsufficientFunds` does not match one raised by classic Token. To accept either program, catch `TokenError`, or pass the bare code (`must_fail(1)`). In a test run against both programs, use the class from the builder you sent the instruction with:
-
-```python
-@pytest.mark.parametrize("tok", [svm.token, svm.token_2022])
-def test_overdraw(tok):
-    ...
-    with must_fail(tok.InsufficientFunds):
-        alice.tx(tok.transfer_checked(...))
-```
-
-`Token` carries codes 0–19. `Token2022` carries 0–68 (program@v10.0.0). Classic SPL Token never raises a code past 19, so a code of 20 or more from it stays `UnknownError`. Common Token-2022 codes: `TransferFeeExceedsMaximum` (30), `MintRequiredForTransfer` (31), `FeeMismatch` (32), `ImmutableOwner` (34), `AccountHasWithheldTransferFees` (35), `NoMemo` (36), `NonTransferable` (37), the `CpiGuard…Blocked` family (41–47), `MintPaused` (67).
+Codes 0–19 match from both programs. Codes 20 and up resolve only when Token-2022 failed. Classic SPL Token never raises them, so a code of 20 or more from it stays `UnknownError`. Common Token-2022 codes: `TransferFeeExceedsMaximum` (30), `MintRequiredForTransfer` (31), `FeeMismatch` (32), `ImmutableOwner` (34), `AccountHasWithheldTransferFees` (35), `NoMemo` (36), `NonTransferable` (37), the `CpiGuard…Blocked` family (41–47), `MintPaused` (67).
 
 ## `must_fail` / `may_fail`
 
@@ -127,7 +102,7 @@ The matcher argument is flexible:
 
 | You pass | Matches |
 |---|---|
-| an exception **type** (`Token.InsufficientFunds`, `ProgramError`, `TransactionFailed`) | that type or any subclass |
+| an exception **type** (`TokenError.InsufficientFunds`, `ProgramError`, `TransactionFailed`) | that type or any subclass |
 | a bare **int** (`must_fail(1)`) | any failure whose `.code` equals it (program-agnostic) |
 | **nothing** (`must_fail()`) | any transaction failure |
 
