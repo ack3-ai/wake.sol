@@ -37,7 +37,7 @@ TransactionFailed
 ├── SolanaError          native runtime errors (InvalidAccountData, InsufficientFundsForRent, …)
 ├── ProgramError         a program's own Custom(code) error
 │   ├── SystemProgramError    (code 0 = AccountAlreadyInUse, 1 = ResultWithNegativeLamports, …)
-│   ├── TokenError            (shared by Token + Token-2022)
+│   ├── TokenError            (SPL Token + Token-2022; see below)
 │   └── <YourProgramError>    generated / registered program errors
 ├── AnchorError          the Anchor framework range (2000–2999, 3000–…)
 └── UnknownError         a code matched by nobody — surfaced bare, never invented
@@ -65,6 +65,21 @@ The same `Custom(code)` means different things in different programs, so resolut
 ```
 
 A code no catalog claims (and that isn't in the Anchor range) resolves to `UnknownError` with the raw `.code` — the harness refuses to guess.
+
+### Token and Token-2022 errors
+
+`TokenError` carries every code of Token-2022's `TokenError` enum (program@v10.0.0): 0–19, which SPL Token and Token-2022 share, and Token-2022's own 20–68. Match them by name:
+
+```python
+with must_fail(TokenError.InsufficientFunds):          # 1, from either program
+    alice.tx(tok.transfer_checked(...))
+with must_fail(TokenError.MintPaused):                 # 67, Token-2022 only
+    alice.tx(svm.token_2022.transfer_checked(...))
+with must_fail(TokenError.CpiGuardTransferBlocked):    # 42
+    alice.tx(my_program.withdraw(...))
+```
+
+Codes 0–19 match from both programs. Codes 20 and up resolve only when Token-2022 failed. Classic SPL Token never raises them, so a code of 20 or more from it stays `UnknownError`. Common Token-2022 codes: `TransferFeeExceedsMaximum` (30), `MintRequiredForTransfer` (31), `FeeMismatch` (32), `ImmutableOwner` (34), `AccountHasWithheldTransferFees` (35), `NoMemo` (36), `NonTransferable` (37), the `CpiGuard…Blocked` family (41–47), `MintPaused` (67).
 
 ## `must_fail` / `may_fail`
 

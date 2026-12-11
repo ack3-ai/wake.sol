@@ -17,12 +17,12 @@ assert res.success
 ## Contents
 
 - **[1 · Getting started](01-getting-started.md)** — install, the global `svm`, fund an account, send your first transaction, read the result.
-- **[2 · Accounts](02-accounts.md)** — the `Account` handle: existence vs. keypair, creating/viewing/deriving, reading state, funding, labels.
+- **[2 · Accounts](02-accounts.md)** — the `Account` handle: existence vs. keypair, creating/viewing/deriving (`Account.named` for stable addresses), reading state, funding, token balances and state (`svm.token_account`, `svm.token_mint`, `svm.deal_token`), labels.
 - **[3 · Transactions](03-transactions.md)** — `account.tx(...)` / `account.simulate(...)`, the signing model (`signers=`), v0 transactions (`lookup_tables=`), and the `TransactionResult`.
 - **[4 · Call traces](04-call-traces.md)** — the decoded instruction tree, per-node program logs, errors, and Rich rendering.
 - **[5 · The SVM & sysvars](05-svm-and-sysvars.md)** — `LiteSVM` config, feature gates, blockhash/slot control, rent, and typed sysvar get/set (clock time-travel, etc.).
 - **[6 · Types & encoding](06-types-and-encoding.md)** — width aliases (`u64`, `.max`), `pubkey`, `Opt`/`BorshEnum`, `BorshStruct.encode()/.decode()`, `MetaLike`.
-- **[7 · Programs & addresses](07-programs-and-addresses.md)** — built-in builders (`svm.system`, `svm.token`), well-known address constants, and generated (`pytypes`) programs.
+- **[7 · Programs & addresses](07-programs-and-addresses.md)** — built-in builders (`svm.system`, `svm.token`, `svm.token_2022` with its extensions and size helpers), well-known address constants, and generated (`pytypes`) programs.
 - **[8 · Fuzzing](08-fuzzing.md)** — the stateful `FuzzTest` engine: `@flow` / `@invariant`, randomized sequences, reproducibility from the seed, and reading the flow-stats output.
 - **[9 · Signing & precompiles](09-signing-and-precompiles.md)** — detached signing (`account.sign`, `secp256k1`/`secp256r1` keys), the `SignedMessage` claim, and the ed25519/secp256k1/secp256r1 verify-instruction builders (with cross-instruction `Ref`s).
 - **[10 · Return values & events](10-return-values-and-events.md)** — decoded return data (`return_value`, `decode_return`) and events (`res.events`, the `⚡` assertion surface).
@@ -35,6 +35,6 @@ assert res.success
 ## Conventions used throughout
 
 - **Instruction builders are classmethods.** `Program.ix(...)` — no instantiation. A builder is a pure function of its arguments: it *builds* an `Instruction` and never reads chain state, so there is nothing for an instance to hold. State-dependent surfaces are the opposite and do hang off the SVM (`svm.clock`, `svm.set_rent(...)` — see [§5](05-svm-and-sysvars.md)), while sysvar and program *addresses* are plain module-level constants (see [§7](07-programs-and-addresses.md)).
-- **Instruction builders are data-first, accounts keyword-only.** Every builder method takes the instruction's data args positionally (in IDL order) and its accounts as keyword-only params: `ix(arg1, arg2, *, account_a, account_b=None, remaining_accounts=())`. This holds for the built-ins (`svm.system`, `svm.token`) and for every generated program.
+- **Instruction builders are data-first, accounts keyword-only.** Every builder method takes the instruction's data args positionally (in IDL order) and its accounts as keyword-only params: `ix(arg1, arg2, *, account_a, account_b=None, remaining_accounts=())`. This holds for the built-ins (`svm.system`, `svm.token`, `svm.token_2022`) and for every generated program.
 - **Addresses are `MetaLike`.** Anywhere an account is expected you can pass a `Pubkey`, an `Account`, an explicit `AccountMeta`, or a base58 `str` / 32 raw `bytes` / big-endian `int` — the builder coerces it (see [§6](06-types-and-encoding.md)).
 - **One import root.** Almost everything is re-exported from the top-level `wake_sol` package, so `from wake_sol import svm, Account, Pubkey, u64, RENT_SYSVAR, …` works.
