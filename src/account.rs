@@ -313,6 +313,45 @@ impl PyAccount {
         })
     }
 
+    /// An account whose keypair is derived from `name` (SHA-256 of a fixed
+    /// prefix and the name), so it has the same address on every run — a
+    /// recorded fork cache already contains it. Does not draw from
+    /// `wake_sol.random`. Labels the account `name` and, if `lamports` is
+    /// non-zero, airdrops them.
+    #[staticmethod]
+    #[pyo3(signature = (name, lamports = 0, svm = None))]
+    fn named(
+        py: Python<'_>,
+        name: &str,
+        lamports: u64,
+        svm: Option<Py<PyLiteSVM>>,
+    ) -> PyResult<Self> {
+        let digest: Vec<u8> = py
+            .import("hashlib")?
+            .call_method1("sha256", (format!("wake_sol.Account.named:{name}").into_bytes(),))?
+            .call_method0("digest")?
+            .extract()?;
+        let seed: [u8; 32] = digest
+            .as_slice()
+            .try_into()
+            .map_err(|_| PyValueError::new_err("sha256 digest is not 32 bytes"))?;
+        let keypair = Keypair::new_from_array(seed);
+        remember_keypair(&keypair);
+        let account = Self {
+            address: PyPubkey { inner: keypair.pubkey() },
+            svm: resolve_svm(py, svm)?,
+            keypair: Some(keypair),
+        };
+        account.set_label(py, name.to_owned())?;
+        if lamports > 0 {
+            account
+                .svm
+                .bind(py)
+                .call_method1("airdrop", (account.address.clone(), lamports))?;
+        }
+        Ok(account)
+    }
+
     /// Create an account from a known 64-byte secret key — can sign.
     #[staticmethod]
     #[pyo3(signature = (secret, svm = None))]

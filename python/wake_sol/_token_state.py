@@ -1,0 +1,343 @@
+"""Token state readers and the ``deal_token`` cheatcode, behind ``svm.token_mint``,
+``svm.token_account`` and ``svm.deal_token``.
+
+These read or write chain state, so they hang off the SVM next to
+``svm.airdrop``, not off the pure ``svm.token`` / ``svm.token_2022`` builders.
+
+Both SPL Token and Token-2022 are supported. The program is detected from the
+account's owner. Base state layouts are SPL Pack (``state.rs``): a mint is 82
+bytes, a token account 165. A Token-2022 account with extensions pads a mint
+to 165 bytes, then has a 1-byte account type at offset 165 and TLV entries
+(u16 type, u16 length, value) from 166 (``extension/mod.rs``). Layouts and
+values are from token-2022 program@v10.0.0.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+from typing import Optional
+
+from ._addresses import NATIVE_MINT, NATIVE_MINT_2022, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID
+from ._native import Account, Pubkey
+from ._programs.token import AccountState
+from ._programs.token_2022 import ACCOUNT_BASE_LEN, MINT_BASE_LEN, ExtensionType
+
+_E = ExtensionType
+_ACCOUNT_TYPE_MINT, _ACCOUNT_TYPE_ACCOUNT = 1, 2
+_PROGRAMS = (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)
+_AMOUNT = slice(64, 72)   # token account `amount`
+_SUPPLY = slice(36, 44)   # mint `supply`
+
+
+# --------------------------------------------------------------------------- #
+# value types
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class TransferFee:
+    """One of a mint's two transfer fees (``extension/transfer_fee/mod.rs``)."""
+
+    epoch: int
+    """First epoch this fee applies to."""
+    maximum_fee: int
+    basis_points: int
+
+    def fee(self, amount: int) -> int:
+        """Token-2022's ``calculate_fee``: ``ceil(amount * bps / 10_000)``,
+        capped at ``maximum_fee``."""
+        if self.basis_points == 0 or amount == 0:
+            return 0
+        return min(-(-amount * self.basis_points // 10_000), self.maximum_fee)
+
+
+@dataclass(frozen=True)
+class TransferFeeConfig:
+    """A mint's ``TransferFeeConfig`` extension."""
+
+    transfer_fee_config_authority: Optional[Pubkey]
+    withdraw_withheld_authority: Optional[Pubkey]
+    withheld_amount: int
+    """Fees harvested into the mint and not yet withdrawn."""
+    older_transfer_fee: TransferFee
+    newer_transfer_fee: TransferFee
+    """In force from ``newer_transfer_fee.epoch``."""
+    _svm: object = field(default=None, repr=False, compare=False)
+
+    def epoch_fee(self, epoch: Optional[int] = None) -> TransferFee:
+        """The fee in force at ``epoch`` (default: the SVM's current epoch),
+        chosen as ``get_epoch_fee`` does."""
+        if epoch is None:
+            epoch = self._svm.clock.epoch
+        if epoch >= self.newer_transfer_fee.epoch:
+            return self.newer_transfer_fee
+        return self.older_transfer_fee
+
+    def fee(self, amount: int, epoch: Optional[int] = None) -> int:
+        """The fee Token-2022 withholds from a transfer of ``amount`` at
+        ``epoch`` (default: the current epoch)."""
+        return self.epoch_fee(epoch).fee(amount)
+
+
+@dataclass(frozen=True)
+class MetadataPointer:
+    authority: Optional[Pubkey]
+    metadata_address: Optional[Pubkey]
+
+
+@dataclass(frozen=True)
+class TokenMetadata:
+    """The ``TokenMetadata`` extension (``spl-token-metadata-interface``)."""
+
+    update_authority: Optional[Pubkey]
+    mint: Pubkey
+    name: str
+    symbol: str
+    uri: str
+    additional_metadata: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class TokenMint:
+    """A decoded mint (``svm.token_mint``). Extension fields are ``None`` when
+    the mint does not carry that extension; ``extensions`` holds the raw value
+    bytes of every extension present."""
+
+    address: Pubkey
+    program_id: Pubkey
+    mint_authority: Optional[Pubkey]
+    supply: int
+    decimals: int
+    is_initialized: bool
+    freeze_authority: Optional[Pubkey]
+    extensions: dict = field(default_factory=dict, repr=False)
+    """``{ExtensionType | int: bytes}`` — raw TLV values, in account order (left
+    out of ``repr``; the typed fields show the common ones)."""
+    transfer_fee_config: Optional[TransferFeeConfig] = None
+    mint_close_authority: Optional[Pubkey] = None
+    permanent_delegate: Optional[Pubkey] = None
+    default_account_state: Optional[AccountState] = None
+    paused: Optional[bool] = None
+    pause_authority: Optional[Pubkey] = None
+    metadata_pointer: Optional[MetadataPointer] = None
+    metadata: Optional[TokenMetadata] = None
+    non_transferable: bool = False
+
+
+@dataclass(frozen=True)
+class TokenAccount:
+    """A decoded token account (``svm.token_account``). ``extensions`` holds the
+    raw value bytes of every extension present."""
+
+    address: Pubkey
+    program_id: Pubkey
+    mint: Pubkey
+    owner: Pubkey
+    amount: int
+    delegate: Optional[Pubkey]
+    state: AccountState
+    is_native: Optional[int]
+    """Rent-exempt reserve of a native (wrapped SOL) account, else ``None``."""
+    delegated_amount: int
+    close_authority: Optional[Pubkey]
+    extensions: dict = field(default_factory=dict, repr=False)
+    """``{ExtensionType | int: bytes}`` — raw TLV values, in account order (left
+    out of ``repr``; the typed fields show the common ones)."""
+    withheld_amount: int = 0
+    """Transfer fees withheld here, waiting to be harvested (0 without the
+    ``TransferFeeAmount`` extension)."""
+    cpi_guard: bool = False
+    memo_required: bool = False
+    immutable_owner: bool = False
+    non_transferable: bool = False
+
+    @property
+    def frozen(self) -> bool:
+        return self.state == AccountState.Frozen
+
+
+# --------------------------------------------------------------------------- #
+# decoding
+# --------------------------------------------------------------------------- #
+def _coption_pubkey(data: bytes, offset: int) -> Optional[Pubkey]:
+    """``COption<Pubkey>`` in account state: a 4-byte tag, then 32 bytes."""
+    return Pubkey(data[offset + 4:offset + 36]) if data[offset] else None
+
+
+def _nonzero_pubkey(raw: bytes) -> Optional[Pubkey]:
+    """``OptionalNonZeroPubkey``: all zeros means none."""
+    return Pubkey(bytes(raw)) if any(raw) else None
+
+
+def _ext_key(t: int):
+    return ExtensionType(t) if t in ExtensionType._value2member_map_ else t
+
+
+def _tlv(data: bytes, base_len: int, account_type: int, what: str, address) -> dict:
+    """The TLV entries after the base state, ``{type: value bytes}``."""
+    if len(data) == base_len:
+        return {}
+    if len(data) <= ACCOUNT_BASE_LEN:
+        raise ValueError(f"{address}: {len(data)} bytes is not a valid {what}")
+    if data[ACCOUNT_BASE_LEN] != account_type:
+        raise ValueError(f"{address} is not a {what} (account type byte is "
+                         f"{data[ACCOUNT_BASE_LEN]})")
+    out, i = {}, ACCOUNT_BASE_LEN + 1
+    while i + 4 <= len(data):
+        t, n = struct.unpack_from("<HH", data, i)
+        if t == 0:   # Uninitialized: the rest is padding
+            break
+        out[_ext_key(t)] = bytes(data[i + 4:i + 4 + n])
+        i += 4 + n
+    return out
+
+
+def _transfer_fee(raw: bytes, offset: int) -> TransferFee:
+    epoch, maximum_fee, bps = struct.unpack_from("<QQH", raw, offset)
+    return TransferFee(epoch, maximum_fee, bps)
+
+
+def _borsh_str(raw: bytes, i: int) -> tuple[str, int]:
+    (n,) = struct.unpack_from("<I", raw, i)
+    return raw[i + 4:i + 4 + n].decode(), i + 4 + n
+
+
+def _token_metadata(raw: bytes) -> TokenMetadata:
+    name, i = _borsh_str(raw, 64)
+    symbol, i = _borsh_str(raw, i)
+    uri, i = _borsh_str(raw, i)
+    extra = []
+    if i + 4 <= len(raw):
+        (count,) = struct.unpack_from("<I", raw, i)
+        i += 4
+        for _ in range(count):
+            k, i = _borsh_str(raw, i)
+            v, i = _borsh_str(raw, i)
+            extra.append((k, v))
+    return TokenMetadata(_nonzero_pubkey(raw[0:32]), Pubkey(bytes(raw[32:64])),
+                         name, symbol, uri, tuple(extra))
+
+
+def _load(svm, address, what: str) -> tuple[Account, bytes, Pubkey]:
+    acc = Account(address, svm)
+    if not acc.exists:
+        raise ValueError(f"no account at {acc.pubkey}: cannot read it as a {what}")
+    owner = acc.owner
+    if owner not in _PROGRAMS:
+        raise ValueError(f"{acc.pubkey} is owned by {owner}, not by SPL Token or "
+                         f"Token-2022: it is not a {what}")
+    return acc, bytes(acc.data), owner
+
+
+def token_mint(svm, address) -> TokenMint:
+    acc, data, owner = _load(svm, address, "mint")
+    if len(data) < MINT_BASE_LEN:
+        raise ValueError(f"{acc.pubkey}: {len(data)} bytes is too short for a mint")
+    ext = _tlv(data, MINT_BASE_LEN, _ACCOUNT_TYPE_MINT, "mint", acc.pubkey)
+    if ext and owner != TOKEN_2022_PROGRAM_ID:
+        raise ValueError(f"{acc.pubkey}: a classic SPL Token mint has no extensions")
+    supply, decimals, is_init = struct.unpack_from("<QB?", data, 36)
+    kw: dict = {}
+    if (raw := ext.get(_E.TransferFeeConfig)) is not None:
+        kw["transfer_fee_config"] = TransferFeeConfig(
+            _nonzero_pubkey(raw[0:32]), _nonzero_pubkey(raw[32:64]),
+            struct.unpack_from("<Q", raw, 64)[0],
+            _transfer_fee(raw, 72), _transfer_fee(raw, 90), svm)
+    if (raw := ext.get(_E.MintCloseAuthority)) is not None:
+        kw["mint_close_authority"] = _nonzero_pubkey(raw[0:32])
+    if (raw := ext.get(_E.PermanentDelegate)) is not None:
+        kw["permanent_delegate"] = _nonzero_pubkey(raw[0:32])
+    if (raw := ext.get(_E.DefaultAccountState)) is not None:
+        kw["default_account_state"] = AccountState(raw[0])
+    if (raw := ext.get(_E.Pausable)) is not None:
+        kw["pause_authority"] = _nonzero_pubkey(raw[0:32])
+        kw["paused"] = bool(raw[32])
+    if (raw := ext.get(_E.MetadataPointer)) is not None:
+        kw["metadata_pointer"] = MetadataPointer(_nonzero_pubkey(raw[0:32]),
+                                                 _nonzero_pubkey(raw[32:64]))
+    if (raw := ext.get(_E.TokenMetadata)) is not None:
+        kw["metadata"] = _token_metadata(raw)
+    kw["non_transferable"] = _E.NonTransferable in ext
+    return TokenMint(acc.pubkey, owner, _coption_pubkey(data, 0), supply, decimals,
+                     is_init, _coption_pubkey(data, 46), ext, **kw)
+
+
+def token_account(svm, address) -> TokenAccount:
+    acc, data, owner = _load(svm, address, "token account")
+    if len(data) < ACCOUNT_BASE_LEN:
+        raise ValueError(f"{acc.pubkey}: {len(data)} bytes is not a token account "
+                         "(a mint, perhaps? use svm.token_mint)")
+    ext = _tlv(data, ACCOUNT_BASE_LEN, _ACCOUNT_TYPE_ACCOUNT, "token account", acc.pubkey)
+    if ext and owner != TOKEN_2022_PROGRAM_ID:
+        raise ValueError(f"{acc.pubkey}: a classic SPL Token account has no extensions")
+    (amount,) = struct.unpack_from("<Q", data, 64)
+    is_native = struct.unpack_from("<Q", data, 113)[0] if data[109] else None
+    (delegated,) = struct.unpack_from("<Q", data, 121)
+    kw: dict = {}
+    if (raw := ext.get(_E.TransferFeeAmount)) is not None:
+        kw["withheld_amount"] = struct.unpack_from("<Q", raw, 0)[0]
+    if (raw := ext.get(_E.CpiGuard)) is not None:
+        kw["cpi_guard"] = bool(raw[0])
+    if (raw := ext.get(_E.MemoTransfer)) is not None:
+        kw["memo_required"] = bool(raw[0])
+    kw["immutable_owner"] = _E.ImmutableOwner in ext
+    kw["non_transferable"] = _E.NonTransferableAccount in ext
+    return TokenAccount(acc.pubkey, owner, Pubkey(data[0:32]), Pubkey(data[32:64]), amount,
+                        _coption_pubkey(data, 72), AccountState(data[108]), is_native,
+                        delegated, _coption_pubkey(data, 129), ext, **kw)
+
+
+# --------------------------------------------------------------------------- #
+# deal_token
+# --------------------------------------------------------------------------- #
+#: Fixed fee payer for the ATA creation ``deal_token`` may send. Its seed is a
+#: constant, so it neither draws from ``wake_sol.random`` nor changes address
+#: between runs (fork caches stay valid).
+_DEAL_PAYER_NAME = "wake_sol.deal_token.payer"
+
+
+def deal_token(svm, owner, mint, amount: int, adjust_supply: bool = True) -> Account:
+    """Set ``owner``'s balance of ``mint`` to ``amount``; see ``LiteSVM.deal_token``."""
+    from ._programs.token import Token
+    from ._programs.token_2022 import Token2022
+
+    if not 0 <= amount < 2**64:
+        raise ValueError(f"amount {amount} does not fit in a u64")
+    mint_acc = Account(mint, svm)
+    mint_pk = mint_acc.pubkey
+    if mint_pk in (NATIVE_MINT, NATIVE_MINT_2022):
+        raise NotImplementedError(
+            "deal_token does not support the native (wrapped SOL) mint: its balance "
+            "is backed by lamports. Fund the account and send sync_native instead")
+    m = token_mint(svm, mint_pk)
+    builder = Token2022 if m.program_id == TOKEN_2022_PROGRAM_ID else Token
+    ata = Account(builder.ata_address(owner, mint_pk), svm)
+
+    if not ata.exists:
+        # The real ATA instruction sizes the account and adds the extensions the
+        # mint requires (ImmutableOwner, TransferFeeAmount, ...).
+        payer = Account.named(_DEAL_PAYER_NAME, svm=svm)
+        payer.lamports = 10**9   # silent state write: no airdrop transaction
+        try:
+            payer.tx(builder.create_ata_idempotent(payer, owner, mint_pk))
+        finally:
+            payer.lamports = 0   # reaped: leaves no trace in the state
+
+    acct = token_account(svm, ata.pubkey)
+    data = bytearray(ata.data)
+    data[_AMOUNT] = amount.to_bytes(8, "little")
+    _write(svm, ata, bytes(data))
+
+    if adjust_supply:
+        new_supply = m.supply - acct.amount + amount
+        if not 0 <= new_supply < 2**64:
+            raise ValueError(f"adjusting {mint_pk}'s supply to {new_supply} would "
+                             "overflow a u64; pass adjust_supply=False")
+        mdata = bytearray(mint_acc.data)
+        mdata[_SUPPLY] = new_supply.to_bytes(8, "little")
+        _write(svm, mint_acc, bytes(mdata))
+    return ata
+
+
+def _write(svm, acc: Account, data: bytes) -> None:
+    svm.set_account(acc, lamports=acc.lamports, data=data, owner=acc.owner,
+                    executable=acc.executable, rent_epoch=acc.rent_epoch)

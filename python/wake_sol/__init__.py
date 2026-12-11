@@ -46,6 +46,14 @@ from . import _programs as _programs  # noqa: F401  (registers built-in decoders
 from ._programs.system import System
 from ._programs.token import AccountState, AuthorityType, Token
 from ._programs.token_2022 import ExtensionType, Token2022
+from ._token_state import (
+    MetadataPointer,
+    TokenAccount,
+    TokenMetadata,
+    TokenMint,
+    TransferFee,
+    TransferFeeConfig,
+)
 from . import ed25519 as ed25519  # noqa: F401  (precompile module; registers decoder)
 from . import secp256k1 as secp256k1  # noqa: F401  (precompile module; registers decoder)
 from . import secp256r1 as secp256r1  # noqa: F401  (precompile module; registers decoder)
@@ -84,9 +92,15 @@ __all__ = [
     "AccountState",
     "AuthorityType",
     "ExtensionType",
+    "MetadataPointer",
     "System",
     "Token",
     "Token2022",
+    "TokenAccount",
+    "TokenMetadata",
+    "TokenMint",
+    "TransferFee",
+    "TransferFeeConfig",
     "AnchorError",
     "CallTrace",
     "Clock",

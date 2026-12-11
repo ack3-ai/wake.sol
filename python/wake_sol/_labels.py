@@ -19,6 +19,8 @@ WELL_KNOWN: dict[str, str] = {
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL": "Associated Token Account Program",
     "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo": "Memo Program (v1)",
     "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr": "Memo Program",
+    "So11111111111111111111111111111111111111112": "Native Mint (wSOL)",
+    "9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP": "Native Mint (Token-2022)",
     "ComputeBudget111111111111111111111111111111": "Compute Budget Program",
     "Stake11111111111111111111111111111111111111": "Stake Program",
     "Vote111111111111111111111111111111111111111": "Vote Program",

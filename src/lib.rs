@@ -904,6 +904,42 @@ impl PyLiteSVM {
         deliver(py, tx_result_from(self.inner.airdrop(&address.inner, lamports), None))
     }
 
+    /// Decode the token account at `address` (SPL Token or Token-2022, detected
+    /// from its owner), extensions included. Implemented in
+    /// `wake_sol._token_state`.
+    fn token_account(slf: Bound<'_, PyLiteSVM>, address: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._token_state")?;
+        Ok(module.call_method1("token_account", (slf, address))?.unbind())
+    }
+
+    /// Decode the mint at `address` (SPL Token or Token-2022, detected from its
+    /// owner), extensions included. Implemented in `wake_sol._token_state`.
+    fn token_mint(slf: Bound<'_, PyLiteSVM>, address: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._token_state")?;
+        Ok(module.call_method1("token_mint", (slf, address))?.unbind())
+    }
+
+    /// **Cheatcode.** Set `owner`'s balance of `mint` to `amount`, creating the
+    /// associated token account first if it is missing. With `adjust_supply`
+    /// the mint's supply moves by the same difference. Implemented in
+    /// `wake_sol._token_state`.
+    #[pyo3(signature = (owner, mint, amount, adjust_supply = true))]
+    fn deal_token(
+        slf: Bound<'_, PyLiteSVM>,
+        owner: &Bound<'_, PyAny>,
+        mint: &Bound<'_, PyAny>,
+        amount: u64,
+        adjust_supply: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._token_state")?;
+        Ok(module
+            .call_method1("deal_token", (slf, owner, mint, amount, adjust_supply))?
+            .unbind())
+    }
+
     /// **Cheatcode.** Overwrite the account at `address` with the given fields —
     /// a god-mode state write, not possible on a real chain. Omitted fields take
     /// their default (0 lamports, empty data, System owner, …).
