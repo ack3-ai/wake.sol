@@ -23,6 +23,7 @@ from wake_sol import (
     Instruction,
     LiteSVM,
     MEMO_PROGRAM_ID,
+    MetadataPointer,
     NATIVE_MINT,
     NATIVE_MINT_2022,
     Pubkey,
@@ -30,8 +31,10 @@ from wake_sol import (
     TOKEN_PROGRAM_ID,
     TokenAccount,
     TokenError,
+    TokenMetadata,
     TokenMint,
     TransferFee,
+    TransferFeeConfig,
     must_fail,
     random,
     svm,
@@ -416,6 +419,144 @@ def test_mint_len_is_what_token_2022_accepts():
                      lambda m: T22.initialize_non_transferable_mint(mint=m))
     assert len(mint.data) == T22.mint_len(exts) == 354
     assert set(svm.token_mint(mint).extensions) == set(exts)
+
+
+# --------------------------------------------------------------------------- #
+# every typed field, from hand-built bytes
+# --------------------------------------------------------------------------- #
+# The readers build their results without the dataclasses' __init__ (it is the
+# slow part of a read). Each case writes raw state with every typed field set
+# to a non-default value, then compares the result with the object the real
+# constructor builds, field by field and as a whole.
+def _pk(n):
+    return Pubkey(bytes([n]) * 32)
+
+
+def _coption(pk):
+    return (b"\x01\x00\x00\x00" + bytes(pk)) if pk else bytes(36)
+
+
+def _mint_base(authority, supply, decimals, freeze):
+    return _coption(authority) + struct.pack("<QB?", supply, decimals, True) + _coption(freeze)
+
+
+def _account_base(mint, owner, amount, delegate, state, native, delegated, close):
+    native_tag = (b"\x01\x00\x00\x00" + struct.pack("<Q", native)) if native is not None \
+        else bytes(12)
+    return (bytes(mint) + bytes(owner) + struct.pack("<Q", amount) + _coption(delegate)
+            + bytes([state]) + native_tag + struct.pack("<Q", delegated) + _coption(close))
+
+
+def _with_tlv(base, account_type, entries):
+    out = base.ljust(165, b"\x00") + bytes([account_type])
+    for t, value in entries:
+        out += struct.pack("<HH", int(t), len(value)) + value
+    return out
+
+
+def _put(owner, data):
+    acc = Account.new()
+    svm.set_account(acc, lamports=10**9, data=data, owner=owner)
+    return acc
+
+
+def _borsh(*strings):
+    return b"".join(struct.pack("<I", len(s)) + s.encode() for s in strings)
+
+
+def _check_exact(got, expected):
+    """`got` (a reader result) equals the real constructor's object, has exactly
+    the declared fields, and so do its nested dataclasses."""
+    import dataclasses
+    for f in dataclasses.fields(expected):
+        assert getattr(got, f.name) == getattr(expected, f.name), f.name
+        value = getattr(got, f.name)
+        if dataclasses.is_dataclass(value):
+            _check_exact(value, getattr(expected, f.name))
+    assert set(vars(got)) == {f.name for f in dataclasses.fields(expected)}
+    assert type(got) is type(expected)
+    assert got == expected and repr(got) == repr(expected)
+
+
+@pytest.mark.parametrize("program", [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID],
+                         ids=["token", "token_2022"])
+def test_reader_base_fields_exact(program):
+    mint = _put(program, _mint_base(_pk(1), 123_456, 9, _pk(2)))
+    _check_exact(svm.token_mint(mint), TokenMint(
+        address=mint.pubkey, program_id=program, mint_authority=_pk(1), supply=123_456,
+        decimals=9, is_initialized=True, freeze_authority=_pk(2), extensions={}))
+    acct = _put(program, _account_base(_pk(3), _pk(4), 77, _pk(5), 2, 2_039_280, 11, _pk(6)))
+    got = svm.token_account(acct)
+    _check_exact(got, TokenAccount(
+        address=acct.pubkey, program_id=program, mint=_pk(3), owner=_pk(4), amount=77,
+        delegate=_pk(5), state=AccountState.Frozen, is_native=2_039_280,
+        delegated_amount=11, close_authority=_pk(6), extensions={}))
+    assert got.frozen and type(got.state) is AccountState
+    # the None side of every optional
+    bare = _put(program, _mint_base(None, 0, 0, None))
+    assert svm.token_mint(bare).mint_authority is None
+    assert svm.token_mint(bare).freeze_authority is None
+    plain = _put(program, _account_base(_pk(3), _pk(4), 0, None, 1, None, 0, None))
+    got = svm.token_account(plain)
+    assert (got.delegate, got.is_native, got.close_authority) == (None, None, None)
+    assert got.state is AccountState.Initialized
+    with pytest.raises(ValueError):   # an account-state byte no enum value names
+        svm.token_account(_put(program, _account_base(_pk(3), _pk(4), 0, None, 3, None, 0,
+                                                      None)))
+
+
+def test_reader_extension_fields_exact():
+    fee_cfg = (bytes(_pk(7)) + bytes(32) + struct.pack("<Q", 55)
+               + struct.pack("<QQH", 3, 1_000, 25) + struct.pack("<QQH", 9, 5_000, 300))
+    metadata = (bytes(_pk(8)) + bytes(_pk(9)) + _borsh("Name", "SYM", "https://u")
+                + struct.pack("<I", 2) + _borsh("k1", "v1", "k2", "v2"))
+    mint_tlv = [(E.TransferFeeConfig, fee_cfg), (E.MintCloseAuthority, bytes(_pk(10))),
+                (E.DefaultAccountState, b"\x02"), (E.NonTransferable, b""),
+                (E.PermanentDelegate, bytes(_pk(11))),
+                (E.MetadataPointer, bytes(_pk(12)) + bytes(32)),
+                (E.TokenMetadata, metadata), (E.Pausable, bytes(_pk(13)) + b"\x01")]
+    mint = _put(TOKEN_2022_PROGRAM_ID,
+                _with_tlv(_mint_base(_pk(1), 500, 6, None), 1, mint_tlv))
+    got = svm.token_mint(mint)
+    _check_exact(got, TokenMint(
+        address=mint.pubkey, program_id=TOKEN_2022_PROGRAM_ID, mint_authority=_pk(1),
+        supply=500, decimals=6, is_initialized=True, freeze_authority=None,
+        extensions=dict(mint_tlv),
+        transfer_fee_config=TransferFeeConfig(_pk(7), None, 55, TransferFee(3, 1_000, 25),
+                                              TransferFee(9, 5_000, 300), svm),
+        mint_close_authority=_pk(10), permanent_delegate=_pk(11),
+        default_account_state=AccountState.Frozen, paused=True, pause_authority=_pk(13),
+        metadata_pointer=MetadataPointer(_pk(12), None),
+        metadata=TokenMetadata(_pk(8), _pk(9), "Name", "SYM", "https://u",
+                               (("k1", "v1"), ("k2", "v2"))),
+        non_transferable=True))
+    assert list(got.extensions) == [t for t, _ in mint_tlv]          # account order
+    assert all(type(k) is E for k in got.extensions)
+    assert type(got.default_account_state) is AccountState
+    # the fee config still reads the SVM's epoch
+    cfg = got.transfer_fee_config
+    assert cfg is not None
+    assert cfg.epoch_fee(9).basis_points == 300
+    assert cfg.fee(10_000) in (25, 300)
+
+    acct_tlv = [(E.ImmutableOwner, b""), (E.TransferFeeAmount, struct.pack("<Q", 42)),
+                (E.MemoTransfer, b"\x01"), (E.CpiGuard, b"\x01"),
+                (E.NonTransferableAccount, b""), (200, b"\xaa\xbb")]   # 200: unknown id
+    acct = _put(TOKEN_2022_PROGRAM_ID, _with_tlv(
+        _account_base(_pk(3), _pk(4), 8, None, 1, None, 0, None), 2, acct_tlv))
+    got = svm.token_account(acct)
+    _check_exact(got, TokenAccount(
+        address=acct.pubkey, program_id=TOKEN_2022_PROGRAM_ID, mint=_pk(3), owner=_pk(4),
+        amount=8, delegate=None, state=AccountState.Initialized, is_native=None,
+        delegated_amount=0, close_authority=None, extensions=dict(acct_tlv),
+        withheld_amount=42, cpi_guard=True, memo_required=True, immutable_owner=True,
+        non_transferable=True))
+    assert type(list(got.extensions)[-1]) is int   # an unknown id stays a bare int
+    # TLV padding (type 0) ends the entries
+    padded = _put(TOKEN_2022_PROGRAM_ID, _with_tlv(
+        _account_base(_pk(3), _pk(4), 8, None, 1, None, 0, None), 2,
+        [(E.ImmutableOwner, b"")]) + bytes(8))
+    assert svm.token_account(padded).extensions == {E.ImmutableOwner: b""}
 
 
 # --------------------------------------------------------------------------- #

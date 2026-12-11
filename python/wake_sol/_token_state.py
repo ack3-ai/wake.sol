@@ -25,7 +25,6 @@ from ._programs.token_2022 import ACCOUNT_BASE_LEN, MINT_BASE_LEN, ExtensionType
 
 _E = ExtensionType
 _ACCOUNT_TYPE_MINT, _ACCOUNT_TYPE_ACCOUNT = 1, 2
-_PROGRAMS = (TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID)
 _AMOUNT = slice(64, 72)   # token account `amount`
 _SUPPLY = slice(36, 44)   # mint `supply`
 
@@ -158,47 +157,83 @@ class TokenAccount:
 # --------------------------------------------------------------------------- #
 # decoding
 # --------------------------------------------------------------------------- #
+# Fuzz invariants call the readers many times per flow, so decoding avoids the
+# slow paths: enum calls (lookup tables instead), ``struct`` format parsing
+# (precompiled), ``any()`` over 32 bytes (compared against zeros), and the
+# frozen-dataclass ``__init__`` (``_build`` below).
+_ZERO32 = bytes(32)
+_U16x2 = struct.Struct("<HH").unpack_from
+_U32 = struct.Struct("<I").unpack_from
+_U64 = struct.Struct("<Q").unpack_from
+_FEE = struct.Struct("<QQH").unpack_from
+_MINT_HEAD = struct.Struct("<QB?").unpack_from
+_EXT_BY_ID = {int(e): e for e in ExtensionType}
+_STATE_BY_ID = {int(s): s for s in AccountState}
+
+
+def _build(cls, attrs: dict):
+    """Build the frozen dataclass ``cls`` from ``attrs``, its complete
+    ``{field: value}`` dict, without its generated ``__init__``: that sets each
+    field through ``object.__setattr__`` and costs about 1 us for a
+    ``TokenMint``. The object is the one ``cls(**attrs)`` would build, so
+    equality, ``repr`` and hashing are unchanged; ``tests/test_token_state.py``
+    checks every reader result against the real constructor."""
+    obj = _new(cls)
+    _setattr(obj, "__dict__", attrs)
+    return obj
+
+
+_new = object.__new__
+_setattr = object.__setattr__
+
+
 def _coption_pubkey(data: bytes, offset: int) -> Optional[Pubkey]:
     """``COption<Pubkey>`` in account state: a 4-byte tag, then 32 bytes."""
     return Pubkey(data[offset + 4:offset + 36]) if data[offset] else None
 
 
-def _nonzero_pubkey(raw: bytes) -> Optional[Pubkey]:
-    """``OptionalNonZeroPubkey``: all zeros means none."""
-    return Pubkey(bytes(raw)) if any(raw) else None
+def _nonzero_pubkey(data: bytes, offset: int = 0) -> Optional[Pubkey]:
+    """``OptionalNonZeroPubkey`` at ``offset``: all zeros means none."""
+    raw = data[offset:offset + 32]
+    return Pubkey(raw) if raw != _ZERO32 else None
 
 
-def _ext_key(t: int):
-    return ExtensionType(t) if t in ExtensionType._value2member_map_ else t
+def _state(value: int) -> AccountState:
+    state = _STATE_BY_ID.get(value)
+    return AccountState(value) if state is None else state   # raises on a bad byte
 
 
 def _tlv(data: bytes, base_len: int, account_type: int, what: str, address) -> dict:
     """The TLV entries after the base state, ``{type: value bytes}``."""
-    if len(data) == base_len:
+    end = len(data)
+    if end == base_len:
         return {}
-    if len(data) <= ACCOUNT_BASE_LEN:
-        raise ValueError(f"{address}: {len(data)} bytes is not a valid {what}")
+    if end <= ACCOUNT_BASE_LEN:
+        raise ValueError(f"{address}: {end} bytes is not a valid {what}")
     if data[ACCOUNT_BASE_LEN] != account_type:
         raise ValueError(f"{address} is not a {what} (account type byte is "
                          f"{data[ACCOUNT_BASE_LEN]})")
-    out, i = {}, ACCOUNT_BASE_LEN + 1
-    while i + 4 <= len(data):
-        t, n = struct.unpack_from("<HH", data, i)
-        if t == 0:   # Uninitialized: the rest is padding
+    out, i, get = {}, ACCOUNT_BASE_LEN + 1, _EXT_BY_ID.get
+    while i + 4 <= end:
+        t, n = _U16x2(data, i)
+        if not t:   # Uninitialized: the rest is padding
             break
-        out[_ext_key(t)] = bytes(data[i + 4:i + 4 + n])
-        i += 4 + n
+        i += 4
+        out[get(t, t)] = data[i:i + n]
+        i += n
     return out
 
 
 def _transfer_fee(raw: bytes, offset: int) -> TransferFee:
-    epoch, maximum_fee, bps = struct.unpack_from("<QQH", raw, offset)
-    return TransferFee(epoch, maximum_fee, bps)
+    epoch, maximum_fee, basis_points = _FEE(raw, offset)
+    return _build(TransferFee, {"epoch": epoch, "maximum_fee": maximum_fee,
+                                "basis_points": basis_points})
 
 
 def _borsh_str(raw: bytes, i: int) -> tuple[str, int]:
-    (n,) = struct.unpack_from("<I", raw, i)
-    return raw[i + 4:i + 4 + n].decode(), i + 4 + n
+    (n,) = _U32(raw, i)
+    i += 4
+    return raw[i:i + n].decode(), i + n
 
 
 def _token_metadata(raw: bytes) -> TokenMetadata:
@@ -207,83 +242,104 @@ def _token_metadata(raw: bytes) -> TokenMetadata:
     uri, i = _borsh_str(raw, i)
     extra = []
     if i + 4 <= len(raw):
-        (count,) = struct.unpack_from("<I", raw, i)
+        (count,) = _U32(raw, i)
         i += 4
         for _ in range(count):
             k, i = _borsh_str(raw, i)
             v, i = _borsh_str(raw, i)
             extra.append((k, v))
-    return TokenMetadata(_nonzero_pubkey(raw[0:32]), Pubkey(bytes(raw[32:64])),
-                         name, symbol, uri, tuple(extra))
+    return _build(TokenMetadata, {
+        "update_authority": _nonzero_pubkey(raw), "mint": Pubkey(raw[32:64]),
+        "name": name, "symbol": symbol, "uri": uri, "additional_metadata": tuple(extra)})
 
 
-def _load(svm, address, what: str) -> tuple[Account, bytes, Pubkey]:
+def _load(svm, address, what: str) -> tuple[Pubkey, bytes, Pubkey]:
     acc = Account(address, svm)
-    if not acc.exists:
-        raise ValueError(f"no account at {acc.pubkey}: cannot read it as a {what}")
-    owner = acc.owner
-    if owner not in _PROGRAMS:
+    try:
+        owner = acc.owner
+    except LookupError:
+        raise ValueError(f"no account at {acc.pubkey}: cannot read it as a {what}") from None
+    if owner != TOKEN_2022_PROGRAM_ID and owner != TOKEN_PROGRAM_ID:
         raise ValueError(f"{acc.pubkey} is owned by {owner}, not by SPL Token or "
                          f"Token-2022: it is not a {what}")
-    return acc, bytes(acc.data), owner
+    return acc.pubkey, acc.data, owner
 
 
 def token_mint(svm, address) -> TokenMint:
-    acc, data, owner = _load(svm, address, "mint")
+    pubkey, data, owner = _load(svm, address, "mint")
     if len(data) < MINT_BASE_LEN:
-        raise ValueError(f"{acc.pubkey}: {len(data)} bytes is too short for a mint")
-    ext = _tlv(data, MINT_BASE_LEN, _ACCOUNT_TYPE_MINT, "mint", acc.pubkey)
-    if ext and owner != TOKEN_2022_PROGRAM_ID:
-        raise ValueError(f"{acc.pubkey}: a classic SPL Token mint has no extensions")
-    supply, decimals, is_init = struct.unpack_from("<QB?", data, 36)
-    kw: dict = {}
-    if (raw := ext.get(_E.TransferFeeConfig)) is not None:
-        kw["transfer_fee_config"] = TransferFeeConfig(
-            _nonzero_pubkey(raw[0:32]), _nonzero_pubkey(raw[32:64]),
-            struct.unpack_from("<Q", raw, 64)[0],
-            _transfer_fee(raw, 72), _transfer_fee(raw, 90), svm)
-    if (raw := ext.get(_E.MintCloseAuthority)) is not None:
-        kw["mint_close_authority"] = _nonzero_pubkey(raw[0:32])
-    if (raw := ext.get(_E.PermanentDelegate)) is not None:
-        kw["permanent_delegate"] = _nonzero_pubkey(raw[0:32])
-    if (raw := ext.get(_E.DefaultAccountState)) is not None:
-        kw["default_account_state"] = AccountState(raw[0])
-    if (raw := ext.get(_E.Pausable)) is not None:
-        kw["pause_authority"] = _nonzero_pubkey(raw[0:32])
-        kw["paused"] = bool(raw[32])
-    if (raw := ext.get(_E.MetadataPointer)) is not None:
-        kw["metadata_pointer"] = MetadataPointer(_nonzero_pubkey(raw[0:32]),
-                                                 _nonzero_pubkey(raw[32:64]))
-    if (raw := ext.get(_E.TokenMetadata)) is not None:
-        kw["metadata"] = _token_metadata(raw)
-    kw["non_transferable"] = _E.NonTransferable in ext
-    return TokenMint(acc.pubkey, owner, _coption_pubkey(data, 0), supply, decimals,
-                     is_init, _coption_pubkey(data, 46), ext, **kw)
+        raise ValueError(f"{pubkey}: {len(data)} bytes is too short for a mint")
+    ext = _tlv(data, MINT_BASE_LEN, _ACCOUNT_TYPE_MINT, "mint", pubkey)
+    fee_config = close_authority = delegate = default_state = paused = None
+    pause_authority = pointer = metadata = None
+    non_transferable = False
+    if ext:
+        if owner != TOKEN_2022_PROGRAM_ID:
+            raise ValueError(f"{pubkey}: a classic SPL Token mint has no extensions")
+        get = ext.get
+        if (raw := get(_E.TransferFeeConfig)) is not None:
+            fee_config = _build(TransferFeeConfig, {
+                "transfer_fee_config_authority": _nonzero_pubkey(raw),
+                "withdraw_withheld_authority": _nonzero_pubkey(raw, 32),
+                "withheld_amount": _U64(raw, 64)[0],
+                "older_transfer_fee": _transfer_fee(raw, 72),
+                "newer_transfer_fee": _transfer_fee(raw, 90),
+                "_svm": svm})
+        if (raw := get(_E.MintCloseAuthority)) is not None:
+            close_authority = _nonzero_pubkey(raw)
+        if (raw := get(_E.PermanentDelegate)) is not None:
+            delegate = _nonzero_pubkey(raw)
+        if (raw := get(_E.DefaultAccountState)) is not None:
+            default_state = _state(raw[0])
+        if (raw := get(_E.Pausable)) is not None:
+            pause_authority = _nonzero_pubkey(raw)
+            paused = bool(raw[32])
+        if (raw := get(_E.MetadataPointer)) is not None:
+            pointer = _build(MetadataPointer, {"authority": _nonzero_pubkey(raw),
+                                               "metadata_address": _nonzero_pubkey(raw, 32)})
+        if (raw := get(_E.TokenMetadata)) is not None:
+            metadata = _token_metadata(raw)
+        non_transferable = _E.NonTransferable in ext
+    supply, decimals, is_init = _MINT_HEAD(data, 36)
+    return _build(TokenMint, {
+        "address": pubkey, "program_id": owner, "mint_authority": _coption_pubkey(data, 0),
+        "supply": supply, "decimals": decimals, "is_initialized": is_init,
+        "freeze_authority": _coption_pubkey(data, 46), "extensions": ext,
+        "transfer_fee_config": fee_config, "mint_close_authority": close_authority,
+        "permanent_delegate": delegate, "default_account_state": default_state,
+        "paused": paused, "pause_authority": pause_authority,
+        "metadata_pointer": pointer, "metadata": metadata,
+        "non_transferable": non_transferable})
 
 
 def token_account(svm, address) -> TokenAccount:
-    acc, data, owner = _load(svm, address, "token account")
+    pubkey, data, owner = _load(svm, address, "token account")
     if len(data) < ACCOUNT_BASE_LEN:
-        raise ValueError(f"{acc.pubkey}: {len(data)} bytes is not a token account "
+        raise ValueError(f"{pubkey}: {len(data)} bytes is not a token account "
                          "(a mint, perhaps? use svm.token_mint)")
-    ext = _tlv(data, ACCOUNT_BASE_LEN, _ACCOUNT_TYPE_ACCOUNT, "token account", acc.pubkey)
-    if ext and owner != TOKEN_2022_PROGRAM_ID:
-        raise ValueError(f"{acc.pubkey}: a classic SPL Token account has no extensions")
-    (amount,) = struct.unpack_from("<Q", data, 64)
-    is_native = struct.unpack_from("<Q", data, 113)[0] if data[109] else None
-    (delegated,) = struct.unpack_from("<Q", data, 121)
-    kw: dict = {}
-    if (raw := ext.get(_E.TransferFeeAmount)) is not None:
-        kw["withheld_amount"] = struct.unpack_from("<Q", raw, 0)[0]
-    if (raw := ext.get(_E.CpiGuard)) is not None:
-        kw["cpi_guard"] = bool(raw[0])
-    if (raw := ext.get(_E.MemoTransfer)) is not None:
-        kw["memo_required"] = bool(raw[0])
-    kw["immutable_owner"] = _E.ImmutableOwner in ext
-    kw["non_transferable"] = _E.NonTransferableAccount in ext
-    return TokenAccount(acc.pubkey, owner, Pubkey(data[0:32]), Pubkey(data[32:64]), amount,
-                        _coption_pubkey(data, 72), AccountState(data[108]), is_native,
-                        delegated, _coption_pubkey(data, 129), ext, **kw)
+    ext = _tlv(data, ACCOUNT_BASE_LEN, _ACCOUNT_TYPE_ACCOUNT, "token account", pubkey)
+    withheld, cpi_guard, memo, immutable, non_transferable = 0, False, False, False, False
+    if ext:
+        if owner != TOKEN_2022_PROGRAM_ID:
+            raise ValueError(f"{pubkey}: a classic SPL Token account has no extensions")
+        get = ext.get
+        if (raw := get(_E.TransferFeeAmount)) is not None:
+            withheld = _U64(raw, 0)[0]
+        if (raw := get(_E.CpiGuard)) is not None:
+            cpi_guard = bool(raw[0])
+        if (raw := get(_E.MemoTransfer)) is not None:
+            memo = bool(raw[0])
+        immutable = _E.ImmutableOwner in ext
+        non_transferable = _E.NonTransferableAccount in ext
+    return _build(TokenAccount, {
+        "address": pubkey, "program_id": owner, "mint": Pubkey(data[0:32]),
+        "owner": Pubkey(data[32:64]), "amount": _U64(data, 64)[0],
+        "delegate": _coption_pubkey(data, 72), "state": _state(data[108]),
+        "is_native": _U64(data, 113)[0] if data[109] else None,
+        "delegated_amount": _U64(data, 121)[0], "close_authority": _coption_pubkey(data, 129),
+        "extensions": ext, "withheld_amount": withheld, "cpi_guard": cpi_guard,
+        "memo_required": memo, "immutable_owner": immutable,
+        "non_transferable": non_transferable})
 
 
 # --------------------------------------------------------------------------- #
