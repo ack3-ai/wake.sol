@@ -12,6 +12,8 @@ loudly as a ``GenError`` when the module imports.
 
 from __future__ import annotations
 
+import warnings
+
 from .._codec import GenError, mangle
 from . import wellknown
 from .types import Usage, map_type
@@ -55,6 +57,10 @@ def _field_lines(fields, usage, indent="    "):
         fname = mangle(f.name) if f.name is not None else f"_{i}"
         lines.append(f"{indent}{fname}: {map_type(f.type, usage)}")
     return lines
+
+
+class GenWarning(UserWarning):
+    """A generation-time warning (``wake-sol gen`` prints it and carries on)."""
 
 
 class ModuleEmitter:
@@ -157,6 +163,10 @@ class ModuleEmitter:
             # Fixed-address accounts default to that pubkey (IDL `address` is
             # authoritative; else a well-known account name — see wellknown.py).
             default_addr = a.address or wellknown.resolve(a.name)
+            if default_addr is None and (why := wellknown.ambiguity(a.name)):
+                warnings.warn(GenWarning(
+                    f"{self.idl.name}.{ix.name}: account {a.name!r} has no IDL address "
+                    f"and its name is ambiguous ({why}); it is a required argument"))
             if default_addr is not None:
                 ann = "MetaLike | None" if a.is_optional else "MetaLike"
                 acct_params.append(f'{pname}: {ann} = Pubkey("{default_addr}")')
