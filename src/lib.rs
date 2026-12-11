@@ -769,6 +769,16 @@ impl PyLiteSVM {
         Ok(module.getattr("Token")?.unbind())
     }
 
+    /// Builder namespace for Token-2022 instructions (Python builder in
+    /// `wake_sol._programs.token_2022`): every `token` builder sent to
+    /// Token-2022, plus the extension builders. Returns the class — see `system`.
+    #[getter]
+    fn token_2022(slf: Bound<'_, PyLiteSVM>) -> PyResult<Py<PyAny>> {
+        let py = slf.py();
+        let module = py.import("wake_sol._programs.token_2022")?;
+        Ok(module.getattr("Token2022")?.unbind())
+    }
+
     /// Builder namespace for the official Address Lookup Table program
     /// instructions (`create` / `extend` / `deactivate` / `close` / `freeze`).
     /// These go through the real ALT program (not a cheatcode); to just get a

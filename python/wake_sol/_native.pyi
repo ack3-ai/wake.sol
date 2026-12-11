@@ -13,6 +13,7 @@ from wake_sol._errors import TransactionFailed
 from wake_sol._precompiles import PrecompileInstruction, SignedMessage
 from wake_sol._programs.system import System
 from wake_sol._programs.token import Token
+from wake_sol._programs.token_2022 import Token2022
 
 #: The decoded-return-value type carried by `Instruction` / `TransactionResult`.
 #: Covariant (so `Instruction[u64]` is-an `Instruction[object]` — required for the
@@ -545,10 +546,19 @@ class LiteSVM:
     @property
     def token(self) -> type[Token]:
         """The built-in SPL Token builder — the *class* from
-        `wake_sol._programs.token`, not an instance (see `system`). It targets
-        classic Token; Token-2022 shares the same base instruction set for
-        *decoding* (both program ids register it), but this builder's
-        `program_id` is classic Token."""
+        `wake_sol._programs.token`, not an instance (see `system`). Its
+        `program_id` is classic Token; for Token-2022 use `token_2022`, which
+        has the same base builders plus the extension ones."""
+        ...
+
+    @property
+    def token_2022(self) -> type[Token2022]:
+        """The built-in Token-2022 builder — the *class* from
+        `wake_sol._programs.token_2022`, not an instance (see `system`). It
+        subclasses `Token`, so every base builder (and `ata_address` /
+        `create_ata`) targets Token-2022, and adds the extension builders and
+        the `mint_len` / `account_len` size helpers. Code written against
+        `svm.token` runs unchanged against `svm.token_2022`."""
         ...
 
     @property
