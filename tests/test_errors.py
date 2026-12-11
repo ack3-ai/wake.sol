@@ -92,6 +92,30 @@ def test_token_2022_shares_token_catalog():
     assert isinstance(e, TokenError.AccountFrozen)
 
 
+def test_token_2022_extension_codes_resolve_only_for_token_2022():
+    t22 = str(TOKEN_2022_PROGRAM_ID)
+    for code, cls in ((30, TokenError.TransferFeeExceedsMaximum), (36, TokenError.NoMemo),
+                      (42, TokenError.CpiGuardTransferBlocked), (67, TokenError.MintPaused),
+                      (68, TokenError.PendingBalanceNonZero)):
+        e = E.build(code=code, program_id=t22)
+        assert type(e) is cls and e.code == code and e.msg
+    # Classic Token never raises a code past 19: it stays bare, not misread.
+    e = E.build(code=67, program_id=_TOKEN)
+    assert isinstance(e, UnknownError) and e.code == 67
+    assert isinstance(E.build(code=69, program_id=t22), UnknownError)
+
+
+def test_token_catalog_matches_upstream_numbering():
+    from wake_sol._errors_catalog.token import BY_CODE, CLASSIC_BY_CODE
+    assert sorted(BY_CODE) == list(range(69))
+    assert sorted(CLASSIC_BY_CODE) == list(range(20))
+    # spot checks against token-2022 program@v10.0.0 `interface/src/error.rs`
+    assert BY_CODE[13] is TokenError.InvalidState
+    assert BY_CODE[20] is TokenError.ExtensionTypeMismatch
+    assert BY_CODE[41] is TokenError.CpiGuardSettingsLocked
+    assert BY_CODE[48] is TokenError.ExtensionNotFound
+
+
 def test_builtin_code_not_mislabeled_as_anchor():
     # A builtin Custom code that happens to land in the Anchor range must NOT be
     # read as an Anchor error — program-scoping resolves it within the builtin only.
