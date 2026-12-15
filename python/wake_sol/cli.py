@@ -334,6 +334,63 @@ def gen_list(ctx: click.Context) -> None:
         click.echo(f"{addr}\t{path}\t({src})")
 
 
+@cli.command(context_settings=dict(ignore_unknown_options=True))
+@click.option("--cov", "cov", is_flag=True,
+              help="Build for coverage: DWARF on, LTO off, into a separate target "
+                   "folder. Required for now; it is the only kind of build.")
+@click.option("--manifest-path", type=click.Path(dir_okay=False, path_type=Path),
+              help="The program's Cargo.toml (default: the one in the current folder).")
+@click.option("--arch", type=click.Choice(["v0", "v1", "v2", "v3"]), default="v1",
+              show_default=True,
+              help="SBF version. v1 sizes stack frames per function, which "
+                   "unoptimized code needs; v0's fixed 4 KiB frames overflow.")
+@click.option("--opt-level", type=click.Choice(["0", "1", "2", "3", "s", "z"]),
+              default="0", show_default=True,
+              help="Optimization. 0 maps every statement to a line.")
+@click.option("--out", type=click.Path(file_okay=False, path_type=Path),
+              help="Target folder for the build (default: <target>/coverage, "
+                   "which --cov runs pick up on their own).")
+@click.argument("cargo_args", nargs=-1, type=click.UNPROCESSED)
+def build(
+    cov: bool,
+    manifest_path: Optional[Path],
+    arch: str,
+    opt_level: str,
+    out: Optional[Path],
+    cargo_args: tuple[str, ...],
+) -> None:
+    """Build an SBF program for `wake-sol test --cov`.
+
+    Runs `cargo build-sbf --arch v1 --disable-remap-cwd` with debug info on,
+    LTO off and opt-level 0 set through environment variables, so the
+    program's Cargo.toml is not edited and its normal build is not touched.
+    The build goes to `<target>/coverage`; under `--cov`,
+    `add_program_from_file("<target>/deploy/<name>.so")` then deploys
+    `<target>/coverage/deploy/<name>.so` instead, and refuses it once the
+    normal build is newer.
+
+    Arguments after `--` go to `cargo build-sbf` unchanged, for example
+    `wake-sol build --cov -- --tools-version v1.52 -- --locked`.
+
+    Fails when the toolchain reports stack-frame errors, which it does with
+    exit code 0.
+    """
+    from wake_sol._build import build_for_coverage
+
+    if not cov:
+        raise click.UsageError(
+            "only coverage builds are supported: pass --cov. For a normal build, "
+            "run `cargo build-sbf` or `anchor build`."
+        )
+    args = list(cargo_args)
+    if args and args[0] == "--":
+        args = args[1:]
+    sys.exit(build_for_coverage(
+        manifest_path=manifest_path, arch=arch, opt_level=opt_level, out=out,
+        cargo_args=args,
+    ))
+
+
 @cli.group()
 def coverage() -> None:
     """Work with coverage reports."""

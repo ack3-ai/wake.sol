@@ -27,17 +27,17 @@ Building the program under test
 -------------------------------
 
 The program has to carry debug info, which ``cargo build-sbf`` omits by
-default. In the program's ``Cargo.toml``::
+default. ``wake-sol build --cov`` builds it with debug info, no LTO and
+``opt-level = 0`` for SBF v1, without editing its ``Cargo.toml``, into
+``target/coverage``. Under coverage, ``svm.add_program_from_file`` then deploys
+``target/coverage/deploy/<name>.so`` in place of ``target/deploy/<name>.so``,
+and refuses it if the normal build is newer.
 
-    [profile.release]
-    debug = true
-    lto = "off"
-    opt-level = 0   # optional; see "Optimization" below
-
-That build writes two artifacts: the stripped ``target/deploy/<name>.so`` you
-deploy, and the full ``target/sbpf-solana-solana/release/<name>.so`` that holds
-the DWARF. Deploying with ``svm.add_program_from_file`` finds the second one
-automatically. If your layout differs, register it yourself::
+Every build writes two artifacts: the stripped ``deploy/<name>.so`` you deploy,
+and the full ``sbpf*-solana-solana/release/<name>.so`` that holds the DWARF.
+Deploying with ``svm.add_program_from_file`` finds the second one
+automatically, picking the one whose ``.text`` matches. If your layout
+differs, register it yourself::
 
     coverage.add_debug_elf(PROGRAM_ID, "path/to/unstripped.so")
 
@@ -51,8 +51,10 @@ Optimization
 At ``opt-level = 0`` line attribution is close to exact. At the default
 ``opt-level = 2`` the compiler reorders and merges code, so instructions from
 one line scatter and some lines vanish entirely — coverage is still useful, but
-treat individual counts as approximate. The trade is real either way: ``O0`` code
-is not the code you ship, and its compute-unit costs differ substantially.
+treat individual counts as approximate. Unoptimized code overflows SBF v0's
+fixed 4 KiB stack frames, which is why the coverage build targets SBF v1. The
+trade is real either way: ``O0`` code is not the code you ship, and its
+compute-unit costs differ substantially.
 """
 
 from __future__ import annotations
@@ -123,6 +125,8 @@ def add_debug_elf(program_id, path: Union[str, Path]) -> None:
 
     Only needed when the ELF is not the sibling of a deployed
     ``target/deploy/*.so``, which ``svm.add_program_from_file`` finds on its own.
+    Several can be registered for one program; each build that runs uses the
+    one whose ``.text`` matches it, explicitly registered ones first.
     Raises if the file carries no line table — a silent miss here would surface
     much later as an empty report.
     """
@@ -223,10 +227,14 @@ def _roots(source_roots: Optional[List[Union[str, Path]]]) -> List[tuple]:
 def report(source_roots: Optional[List[Union[str, Path]]] = None) -> dict:
     """Full coverage data.
 
-    Returns ``{"files": {path: {line: hits}}, "programs": [...]}``. Each program
-    entry carries ``program_id``, ``instructions_covered`` /
-    ``instructions_total`` (distinct SBF instructions, useful even with no debug
-    info), ``has_debug_info`` and ``text_mismatch``.
+    Returns ``{"files": {path: {line: hits}}, "programs": [...]}``. There is one
+    program entry per build that ran — normally one per program. Each carries
+    ``program_id``, ``instructions_covered`` / ``instructions_total`` (distinct
+    SBF instructions, useful even with no debug info), ``has_debug_info``,
+    ``text_mismatch``, ``text_sha256`` (which build), ``builds`` (how many
+    builds of this program ran), ``deployed_path`` and ``requested_path`` (the
+    file deployed, and the one asked for when the coverage build stood in) and
+    ``debug_elf_path``.
 
     `source_roots` defaults to the current directory; lines outside it — the
     Rust standard library, dependencies — are attributed to the nearest enclosing
@@ -332,14 +340,35 @@ def _meta_path(lcov: Path) -> Path:
     return lcov.with_name(lcov.name + ".meta.json")
 
 
-def _write_meta(lcov: Path, data: dict) -> None:
-    meta = {
-        p["program_id"]: {
-            "text_sha256": p.get("text_sha256", ""),
-            "instructions_total": p.get("instructions_total", 0),
+def _meta_programs(programs: List[dict]) -> dict:
+    """The ``.meta.json`` entries for a report's program list.
+
+    Mirrors the native writer: one entry per program id, and when several
+    builds of it ran, the digests of those whose lines are in the report under
+    ``builds``.
+    """
+    by_id: Dict[str, List[dict]] = {}
+    for p in programs:
+        by_id.setdefault(p["program_id"], []).append(p)
+    meta = {}
+    for program_id, builds in sorted(by_id.items()):
+        chosen = [
+            p for p in builds
+            if p.get("lines_resolved") and not p.get("text_mismatch")
+        ] or builds
+        digests = sorted({p.get("text_sha256", "") for p in chosen} - {""})
+        entry = {
+            "text_sha256": digests[0] if digests else "",
+            "instructions_total": max(p.get("instructions_total", 0) for p in chosen),
         }
-        for p in data.get("programs", [])
-    }
+        if len(digests) > 1:
+            entry["builds"] = digests
+        meta[program_id] = entry
+    return meta
+
+
+def _write_meta(lcov: Path, data: dict) -> None:
+    meta = _meta_programs(data.get("programs", []))
     try:
         _meta_path(lcov).write_text(json.dumps({"programs": meta}, indent=2) + "\n")
     except OSError:
@@ -356,10 +385,11 @@ def merge_reports(dst: dict, src: dict) -> None:
     events that add. Merging raw counters first and folding afterwards would take
     a maximum across processes and undercount.
 
-    Program entries are keyed by id. ``instructions_covered`` is a count of
-    distinct instructions, not of executions, so it is combined with ``max``
-    rather than summed — a lower bound on the union, since the sets themselves
-    are not retained.
+    Program entries are keyed by id and build (``text_sha256``): one run can
+    deploy two builds of a program, and each has its own entry.
+    ``instructions_covered`` is a count of distinct instructions, not of
+    executions, so it is combined with ``max`` rather than summed — a lower
+    bound on the union, since the sets themselves are not retained.
     """
     files = dst.setdefault("files", {})
     for path, lines in src.get("files", {}).items():
@@ -368,11 +398,14 @@ def merge_reports(dst: dict, src: dict) -> None:
             line = int(line)
             into[line] = into.get(line, 0) + count
 
-    programs = {p["program_id"]: p for p in dst.setdefault("programs", [])}
+    def key(p: dict) -> tuple:
+        return (p["program_id"], p.get("text_sha256", ""), p.get("deployed_path") or "")
+
+    programs = {key(p): p for p in dst.setdefault("programs", [])}
     for p in src.get("programs", []):
-        known = programs.get(p["program_id"])
+        known = programs.get(key(p))
         if known is None:
-            programs[p["program_id"]] = dict(p)
+            programs[key(p)] = dict(p)
             continue
         known["instructions_covered"] = max(
             known.get("instructions_covered", 0), p.get("instructions_covered", 0)
@@ -380,9 +413,17 @@ def merge_reports(dst: dict, src: dict) -> None:
         known["lines_resolved"] = max(
             known.get("lines_resolved", 0), p.get("lines_resolved", 0)
         )
+        known["builds"] = max(known.get("builds", 1), p.get("builds", 1))
         known["has_debug_info"] = known.get("has_debug_info") or p.get("has_debug_info")
         known["text_mismatch"] = known.get("text_mismatch") or p.get("text_mismatch")
-    dst["programs"] = sorted(programs.values(), key=lambda p: p["program_id"])
+    # Workers that each ran one build cannot see that another worker ran a
+    # different one; the merge can.
+    per_id: Dict[str, set] = {}
+    for program_id, digest, _ in programs:
+        per_id.setdefault(program_id, set()).add(digest)
+    for (program_id, _, _), p in programs.items():
+        p["builds"] = max(p.get("builds", 1), len(per_id[program_id]))
+    dst["programs"] = sorted(programs.values(), key=lambda p: key(p))
 
 
 def parse_lcov(text: str) -> Dict[str, Dict[int, int]]:
@@ -469,6 +510,15 @@ def _read_meta(lcov: Path) -> dict:
         return {}
 
 
+def _builds_of(info: dict) -> tuple:
+    """The build digests a ``.meta.json`` entry describes, sorted."""
+    builds = info.get("builds")
+    if builds:
+        return tuple(sorted(builds))
+    digest = info.get("text_sha256") or ""
+    return (digest,) if digest else ()
+
+
 def _check_builds(paths: List[Path], *, force: bool) -> None:
     seen: Dict[str, tuple] = {}
     unchecked = []
@@ -478,20 +528,22 @@ def _check_builds(paths: List[Path], *, force: bool) -> None:
             unchecked.append(path.name)
             continue
         for program_id, info in meta.items():
-            digest = info.get("text_sha256") or ""
-            if not digest:
+            digests = _builds_of(info)
+            if not digests:
                 continue
-            if program_id in seen and seen[program_id][0] != digest:
+            if program_id in seen and seen[program_id][0] != digests:
+                ours = ", ".join(d[:12] + "…" for d in digests)
+                theirs = ", ".join(d[:12] + "…" for d in seen[program_id][0])
                 message = (
                     f"{path.name} and {seen[program_id][1]} contain different builds "
                     f"of program {program_id} "
-                    f"({digest[:12]}… vs {seen[program_id][0][:12]}…). Their line "
+                    f"({ours} vs {theirs}). Their line "
                     f"numbers describe different code and must not be summed."
                 )
                 if not force:
                     raise ValueError(message + " Pass force=True to merge anyway.")
                 print(f"warning: {message}", file=sys.stderr)
-            seen.setdefault(program_id, (digest, path.name))
+            seen.setdefault(program_id, (digests, path.name))
     if unchecked:
         print(
             f"warning: no .meta.json beside {', '.join(unchecked)} — cannot verify "
@@ -517,35 +569,7 @@ def summary(
 
     lines: List[str] = []
 
-    # A program that ran but resolved nothing is the common misconfiguration
-    # (built without `debug = true`, or the sidecar never found). Say so
-    # explicitly — an empty table alone reads as "no code ran".
-    for p in programs:
-        if p["text_mismatch"]:
-            lines.append(
-                f"⚠ {p['program_id']}: registered debug ELF does not match the "
-                f"deployed program — skipped"
-            )
-        elif not p["instructions_covered"]:
-            continue  # never ran; nothing to explain
-        elif not p["has_debug_info"]:
-            # Either it was built without DWARF, or it was deployed from bytes
-            # so the unstripped sibling was never found. Indistinguishable from
-            # here, so name both.
-            lines.append(
-                f"⚠ {p['program_id']}: {p['instructions_covered']} instructions "
-                f"executed, no line info. Build it with `[profile.release] "
-                f"debug = true` and `cargo build-sbf --disable-remap-cwd`; if it "
-                f"was deployed with `add_program(...)` rather than "
-                f"`add_program_from_file(...)`, point coverage at the unstripped "
-                f"ELF with `coverage.add_debug_elf(...)`."
-            )
-        elif not p["lines_resolved"]:
-            lines.append(
-                f"⚠ {p['program_id']}: has line info, but none of it is under "
-                f"the source roots searched — pass --coverage-source pointing at "
-                f"the program's directory."
-            )
+    lines.extend(_program_notes(programs))
 
     if not files:
         lines.append("No source-line coverage collected.")
@@ -565,6 +589,75 @@ def summary(
         lines.append(f"{'TOTAL':<{width}}  {total_hit:>5}/{total_lines:<5} "
                      f"{_pct(total_hit, total_lines):>6}")
     return "\n".join(lines)
+
+
+def _program_notes(programs: List[dict]) -> List[str]:
+    """Explanations for programs whose lines are missing from the table.
+
+    A program that ran but resolved nothing is the common misconfiguration
+    (built without `debug = true`, or the sidecar never found). Say so
+    explicitly — an empty table alone reads as "no code ran".
+    """
+    lines: List[str] = []
+    announced = set()
+    for p in programs:
+        program_id = p["program_id"]
+        builds = p.get("builds", 1)
+        if builds > 1 and program_id not in announced:
+            announced.add(program_id)
+            paths = sorted({
+                _display(q["deployed_path"]) for q in programs
+                if q["program_id"] == program_id and q.get("deployed_path")
+            })
+            where = f": {', '.join(paths)}" if paths else ""
+            lines.append(
+                f"⚠ {program_id}: {builds} different builds ran under this program "
+                f"id{where}. Each is resolved on its own; lines come only from "
+                f"builds with a matching debug ELF."
+            )
+        # Name the build when there is more than one, so the reader can tell
+        # which of them a note is about.
+        build = (
+            f" (build {_display(p['deployed_path'])})"
+            if builds > 1 and p.get("deployed_path") else ""
+        )
+        if p.get("requested_path") and p.get("deployed_path"):
+            lines.append(
+                f"ℹ {program_id}: ran the coverage build "
+                f"{_display(p['deployed_path'])} in place of "
+                f"{_display(p['requested_path'])}"
+            )
+        if p["text_mismatch"]:
+            elf = f" {_display(p['debug_elf_path'])}" if p.get("debug_elf_path") else ""
+            deployed = (
+                f" {_display(p['deployed_path'])}" if p.get("deployed_path") else ""
+            )
+            lines.append(
+                f"⚠ {program_id}: debug ELF{elf} does not match the deployed "
+                f"program{deployed} — skipped. Rebuild it, or register the "
+                f"matching unstripped ELF with `coverage.add_debug_elf(...)`."
+            )
+        elif not p["instructions_covered"]:
+            continue  # never ran; nothing to explain
+        elif not p["has_debug_info"]:
+            # Either it was built without DWARF, or it was deployed from bytes
+            # so the unstripped sibling was never found. Indistinguishable from
+            # here, so name both.
+            lines.append(
+                f"⚠ {program_id}{build}: {p['instructions_covered']} instructions "
+                f"executed, no line info. Build it with `wake-sol build --cov` "
+                f"(or `[profile.release] debug = true` and `cargo build-sbf "
+                f"--disable-remap-cwd`); if it was deployed with `add_program(...)` "
+                f"rather than `add_program_from_file(...)`, point coverage at the "
+                f"unstripped ELF with `coverage.add_debug_elf(...)`."
+            )
+        elif not p["lines_resolved"]:
+            lines.append(
+                f"⚠ {program_id}{build}: has line info, but none of it is under "
+                f"the source roots searched — pass --coverage-source pointing at "
+                f"the program's directory."
+            )
+    return lines
 
 
 def _display(path: str) -> str:

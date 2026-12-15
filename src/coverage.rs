@@ -124,23 +124,123 @@ const INSN_SIZE: u64 = 8;
 // Runtime collection
 // --------------------------------------------------------------------------- #
 
-/// Per-program execution counts, indexed densely by pc.
-struct ProgramCounters {
+/// Execution counts of one build of a program, indexed densely by pc.
+struct BuildCounters {
     /// `hits[pc]` = times instruction `pc` executed. Dense rather than a map:
     /// this is bumped once per executed instruction on the VM's hot path, and a
     /// program's `.text` is bounded by the loader, so one `u64` per instruction
     /// slot is both smaller and faster than hashing.
     hits: Vec<u64>,
-    /// The deployed ELF, captured on first sight. Programs are immutable once
-    /// deployed (an upgrade deploys a new one), so this is captured once and
-    /// never refreshed.
+    /// The `.text` image as the loader left it: what identifies this build.
+    /// Deterministic for a given ELF, so two loads of one build compare equal.
+    loaded_text: Vec<u8>,
+    /// The deployed ELF, captured when the build is first seen.
     elf: Option<Vec<u8>>,
+    /// `.text` of `elf`, cached for sidecar matching at report time.
+    elf_text: Option<Vec<u8>>,
+}
+
+impl BuildCounters {
+    fn new(loaded_text: &[u8]) -> Self {
+        Self {
+            hits: vec![0; loaded_text.len() / INSN_SIZE as usize],
+            loaded_text: loaded_text.to_vec(),
+            elf: None,
+            elf_text: None,
+        }
+    }
+}
+
+/// Every build that ran under one program id.
+///
+/// Usually one. Two happen when one run deploys different `.so` files at the
+/// same address — a test suite where one file deploys the normal build and
+/// another the coverage build, or an upgrade test. Their pcs index different
+/// code, so mixing them into one counter array would credit each build with the
+/// other's instructions, and resolving the result against either build's DWARF
+/// would be wrong. Each build therefore keeps its own counters and is resolved
+/// on its own.
+#[derive(Default)]
+struct ProgramCounters {
+    builds: Vec<BuildCounters>,
+    /// `(text pointer, text length, build index)` of the executable seen last.
+    ///
+    /// Finding the build means comparing `.text` images, which costs a memcmp of
+    /// the whole section; doing that on every invocation would add microseconds
+    /// to transactions whose traced execution is otherwise as cheap. An
+    /// executable's text stays at one address for as long as the program cache
+    /// holds it, so a pointer that matches the last one is that build again; the
+    /// sampled comparison guards against a freed text's address being reused by
+    /// another build of the same length.
+    last: Option<(usize, usize, usize)>,
 }
 
 impl ProgramCounters {
-    fn new(n_insns: usize) -> Self {
-        Self { hits: vec![0; n_insns], elf: None }
+    fn build_index(&mut self, text: &[u8]) -> usize {
+        let ptr = text.as_ptr() as usize;
+        if let Some((last_ptr, last_len, index)) = self.last {
+            if last_ptr == ptr
+                && last_len == text.len()
+                && sampled_equal(&self.builds[index].loaded_text, text)
+            {
+                return index;
+            }
+        }
+        let index = match self
+            .builds
+            .iter()
+            .position(|b| b.loaded_text.as_slice() == text)
+        {
+            Some(index) => index,
+            None => {
+                self.builds.push(BuildCounters::new(text));
+                self.builds.len() - 1
+            }
+        };
+        self.last = Some((ptr, text.len(), index));
+        index
     }
+}
+
+/// Compare 64 instructions spread across two equally long `.text` images.
+fn sampled_equal(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let n = a.len() / INSN_SIZE as usize;
+    if n == 0 {
+        return true;
+    }
+    let step = (n / 64).max(1);
+    (0..n).step_by(step).chain(std::iter::once(n - 1)).all(|i| {
+        let at = i * INSN_SIZE as usize;
+        a[at..at + INSN_SIZE as usize] == b[at..at + INSN_SIZE as usize]
+    })
+}
+
+/// An unstripped ELF registered as a possible debug source for a program.
+struct DebugElf {
+    bytes: Vec<u8>,
+    /// `.text` of `bytes`, computed once at registration.
+    text: Option<Vec<u8>>,
+    /// Where it was read from, for messages. `None` when the deployed ELF
+    /// carried its own DWARF and was registered from bytes.
+    path: Option<String>,
+    /// Registered with `coverage.add_debug_elf`, rather than found next to a
+    /// deployed file. Explicit ones are tried first.
+    explicit: bool,
+}
+
+/// A `.so` deployed with `add_program_from_file` while coverage was on.
+///
+/// Kept so a report can say *which file* each build came from: a program id
+/// alone does not tell the reader which of two builds was the stale one.
+struct Deployment {
+    path: String,
+    text: Option<Vec<u8>>,
+    /// The file the test asked for, when the coverage build was deployed in its
+    /// place.
+    requested: Option<String>,
 }
 
 #[derive(Default)]
@@ -149,7 +249,13 @@ struct Counters {
     /// Unstripped sidecar ELFs, keyed by the program they describe. Registered
     /// explicitly or discovered next to a deployed `.so`; see the module docs
     /// for why the debug build cannot simply be deployed.
-    debug_elfs: HashMap<Address, Vec<u8>>,
+    ///
+    /// A list, not one per program: a target folder can hold builds of several
+    /// arches, and one run can deploy two builds of a program. At report time
+    /// each build takes the sidecar whose `.text` matches it, so registering a
+    /// new sidecar never displaces one that matches.
+    debug_elfs: HashMap<Address, Vec<DebugElf>>,
+    deployments: HashMap<Address, Vec<Deployment>>,
 }
 
 /// Process-global counters, shared by every `LiteSVM` this process builds.
@@ -188,13 +294,205 @@ pub(crate) fn is_enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
-/// Register an unstripped ELF as the debug source for `program_id`.
+/// Register an unstripped ELF as a debug source for `program_id`.
 ///
 /// Called from `add_program_from_file`'s sibling lookup as well as from Python.
 /// Storing the bytes rather than the path means a later `report()` cannot be
 /// derailed by a rebuild that happened in between.
-pub(crate) fn register_debug_elf(program_id: Address, bytes: Vec<u8>) {
-    lock!(counters()).debug_elfs.insert(program_id, bytes);
+///
+/// An ELF whose `.text` is already registered for the program is not stored
+/// twice; registering it explicitly marks the stored one explicit.
+fn register_debug_elf(program_id: Address, bytes: Vec<u8>, path: Option<String>, explicit: bool) {
+    let text = text_of(&bytes);
+    let mut counters = lock!(counters());
+    let elfs = counters.debug_elfs.entry(program_id).or_default();
+    if let Some(known) = elfs
+        .iter_mut()
+        .find(|e| text.is_some() && e.text == text)
+    {
+        if explicit && !known.explicit {
+            known.explicit = true;
+            known.path = path;
+        }
+        return;
+    }
+    elfs.push(DebugElf { bytes, text, path, explicit });
+}
+
+/// The folder `wake-sol build --cov` builds into, inside the target folder.
+const COVERAGE_DIR: &str = "coverage";
+
+/// The file `wake-sol build --cov` writes into its output folder after a clean
+/// build. Its modification time is when that build finished.
+const BUILD_STAMP: &str = "wake-sol-build.json";
+
+/// The architecture folders `cargo build-sbf` writes unstripped builds to:
+/// `--arch v0` (the default) to `sbpf-solana-solana`, `--arch v1` to
+/// `sbpfv1-solana-solana`, and so on.
+const SBF_TARGETS: [&str; 4] = [
+    "sbpf-solana-solana",
+    "sbpfv1-solana-solana",
+    "sbpfv2-solana-solana",
+    "sbpfv3-solana-solana",
+];
+
+/// Deployed files already handled, by path, size and modification time, so a
+/// suite that redeploys the same `.so` in every test reads its sidecars once.
+static SEEN_DEPLOYS: OnceLock<Mutex<std::collections::HashSet<(std::path::PathBuf, u64, std::time::SystemTime)>>> =
+    OnceLock::new();
+
+/// What `add_program_from_file` should deploy for `path` under coverage, and
+/// the bookkeeping that lets a report resolve and name it.
+///
+/// If `path` is `<target>/deploy/<name>.so` and `wake-sol build --cov` has
+/// built `<target>/coverage/deploy/<name>.so`, the coverage build is returned in
+/// its place: tests keep naming the normal build, and `--cov` measures the build
+/// that has line information. That build is refused when the normal build is
+/// newer than it, because then the program changed after the coverage build and
+/// `--cov` would silently measure old code.
+///
+/// The returned file's unstripped sibling is registered as a debug source; see
+/// [`register_sibling_debug_elf`].
+pub(crate) fn prepare_deploy(program_id: Address, path: &Path) -> Result<std::path::PathBuf, String> {
+    let (deploy_path, requested) = match coverage_build_for(path)? {
+        Some(coverage_build) => (coverage_build, Some(path.display().to_string())),
+        None => (path.to_path_buf(), None),
+    };
+
+    let Ok(meta) = std::fs::metadata(&deploy_path) else {
+        // Let the deploy itself report the missing file.
+        return Ok(deploy_path);
+    };
+    let key = (
+        deploy_path.clone(),
+        meta.len(),
+        meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+    );
+    let seen = SEEN_DEPLOYS.get_or_init(|| Mutex::new(Default::default()));
+    if !lock!(seen).insert(key) {
+        return Ok(deploy_path);
+    }
+
+    if let Ok(bytes) = std::fs::read(&deploy_path) {
+        let text = text_of(&bytes);
+        let display = deploy_path.display().to_string();
+        {
+            let mut counters = lock!(counters());
+            let deployments = counters.deployments.entry(program_id).or_default();
+            if !deployments.iter().any(|d| d.path == display && d.text == text) {
+                deployments.push(Deployment { path: display, text: text.clone(), requested });
+            }
+        }
+        register_sibling_debug_elf(program_id, &deploy_path, bytes, text.as_deref());
+    }
+    Ok(deploy_path)
+}
+
+/// The coverage build standing in for the normal build at `path`, if there is one.
+fn coverage_build_for(path: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    let (Some(name), Some(deploy_dir)) = (path.file_name(), path.parent()) else {
+        return Ok(None);
+    };
+    if deploy_dir.file_name() != Some(std::ffi::OsStr::new("deploy")) {
+        return Ok(None);
+    }
+    let Some(target) = deploy_dir.parent() else {
+        return Ok(None);
+    };
+    if target.file_name() == Some(std::ffi::OsStr::new(COVERAGE_DIR)) {
+        return Ok(None); // already the coverage build
+    }
+    let out = target.join(COVERAGE_DIR);
+    let candidate = out.join("deploy").join(name);
+    if !candidate.is_file() {
+        return Ok(None);
+    }
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    // Only a build `wake-sol build --cov` finished cleanly stands in for the
+    // normal one: it removes the stamp before building and writes it only after
+    // a build without stack-frame errors, so a failed or hand-made build here is
+    // never picked up silently.
+    let Some(stamp) = modified(&out.join(BUILD_STAMP)) else {
+        return Ok(None);
+    };
+    if let Some(normal) = modified(path) {
+        if normal > stamp {
+            return Err(format!(
+                "{} is newer than the coverage build {}: the program was rebuilt after \
+                 the last `wake-sol build --cov`, so coverage would measure old code. \
+                 Rerun `wake-sol build --cov`, or delete {} to run {} instead.",
+                path.display(),
+                candidate.display(),
+                out.display(),
+                path.display(),
+            ));
+        }
+    }
+    Ok(Some(candidate))
+}
+
+/// Find the unstripped build matching a deployed `.so` and register it as a
+/// debug source for the program.
+///
+/// `cargo build-sbf` writes two artifacts per build: the stripped
+/// `target/deploy/<name>.so` that gets deployed, and the full one under
+/// `target/<arch folder>/<profile>/<name>.so`, where the arch folder is one of
+/// [`SBF_TARGETS`]. They come out of one compilation, so the latter's DWARF
+/// describes exactly the code that runs — and it cannot be deployed itself,
+/// because its symbol table makes agave's loader reject it once tracing is on
+/// (see the module docs).
+///
+/// One target folder can hold unstripped builds of several arches and
+/// profiles, some of them stale, so the candidate whose `.text` matches the
+/// deployed file is registered. If none matches, the newest is registered
+/// anyway, so the report says the sidecar is stale rather than that there is no
+/// line information at all.
+///
+/// Best effort by design: a project laid out differently registers its ELF
+/// explicitly with `coverage.add_debug_elf` and nothing here has to know about
+/// it. A silent miss shows up as `has_debug_info: false` in the report rather
+/// than as wrong line numbers.
+fn register_sibling_debug_elf(program_id: Address, path: &Path, deployed: Vec<u8>, deployed_text: Option<&[u8]>) {
+    // A build stripped of `.symtab` but not of `.debug_*` is deployable *and*
+    // self-describing, so there is nothing to look up.
+    if has_line_table(&deployed) {
+        register_debug_elf(program_id, deployed, Some(path.display().to_string()), false);
+        return;
+    }
+    let (Some(name), Some(deploy_dir)) = (path.file_name(), path.parent()) else {
+        return;
+    };
+    if deploy_dir.file_name() != Some(std::ffi::OsStr::new("deploy")) {
+        return;
+    }
+    let Some(target) = deploy_dir.parent() else {
+        return;
+    };
+    let mut newest: Option<(std::time::SystemTime, std::path::PathBuf, Vec<u8>)> = None;
+    for arch in SBF_TARGETS {
+        for profile in ["release", "debug"] {
+            let candidate = target.join(arch).join(profile).join(name);
+            let Ok(bytes) = std::fs::read(&candidate) else {
+                continue;
+            };
+            if !has_line_table(&bytes) {
+                continue;
+            }
+            if text_matches(text_of(&bytes).as_deref(), deployed_text) {
+                register_debug_elf(program_id, bytes, Some(candidate.display().to_string()), false);
+                return;
+            }
+            let modified = std::fs::metadata(&candidate)
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if newest.as_ref().is_none_or(|(t, _, _)| modified > *t) {
+                newest = Some((modified, candidate, bytes));
+            }
+        }
+    }
+    if let Some((_, candidate, bytes)) = newest {
+        register_debug_elf(program_id, bytes, Some(candidate.display().to_string()), false);
+    }
 }
 
 /// Does this ELF carry the line table we need?
@@ -264,19 +562,21 @@ impl CoverageCallback {
             return;
         };
         let (_vm_addr, text) = executable.get_text_bytes();
-        let n_insns = text.len() / INSN_SIZE as usize;
 
         // Locked per invocation, not per instruction: a transaction has a
         // handful of invocations but can have hundreds of thousands of
         // instructions.
         let mut counters = lock!(self.counters);
-        let entry = counters
-            .programs
-            .entry(*program_id)
-            .or_insert_with(|| ProgramCounters::new(n_insns));
+        let program = counters.programs.entry(*program_id).or_default();
+        let index = program.build_index(text);
+        let entry = &mut program.builds[index];
 
+        // Captured when the build is first seen. Programs are immutable once
+        // deployed (an upgrade deploys a new one, which is a new build), so the
+        // account still holds the ELF of the executable that just ran.
         if entry.elf.is_none() {
             if let Ok(bytes) = svm.accounts_db().try_program_elf_bytes(program_id) {
+                entry.elf_text = text_of(&bytes);
                 entry.elf = Some(bytes.to_vec());
             }
         }
@@ -322,6 +622,29 @@ struct ProgramReport {
     /// different things, and look perfectly healthy doing it. Reports carry this
     /// so a merge can refuse.
     text_sha256: String,
+    /// How many different builds ran under this program id in this run. Each
+    /// gets its own report entry; more than one is worth saying out loud.
+    builds: u64,
+    /// The file this build was deployed from, when `add_program_from_file`
+    /// deployed it.
+    deployed_path: Option<String>,
+    /// The file the test asked to deploy, when the coverage build ran in its
+    /// place.
+    requested_path: Option<String>,
+    /// The debug ELF this build was resolved against — or, with
+    /// `text_mismatch`, the one that did not match.
+    debug_elf_path: Option<String>,
+}
+
+/// Which debug source a build resolves against.
+enum Sidecar<'a> {
+    /// A registered ELF whose `.text` matches the build.
+    Matching(&'a [u8]),
+    /// ELFs are registered for the program, but none matches this build.
+    Mismatch,
+    /// Nothing registered: use the deployed bytes, which carry DWARF in the
+    /// stripped-symtab case.
+    None,
 }
 
 type LineCounts = BTreeMap<String, BTreeMap<u32, u64>>;
@@ -336,13 +659,13 @@ struct RootSpec {
     crate_name: String,
 }
 
-/// Resolve one program's pc counts into `file -> line -> count`.
+/// Resolve one build's pc counts into `file -> line -> count`.
 ///
 /// Returns the per-file counts merged into `out`, plus a diagnostic record.
 fn resolve_program(
     program_id: &Address,
-    counters: &ProgramCounters,
-    debug_elf: Option<&[u8]>,
+    counters: &BuildCounters,
+    sidecar: Sidecar<'_>,
     roots: &[RootSpec],
     out: &mut LineCounts,
 ) -> ProgramReport {
@@ -354,6 +677,10 @@ fn resolve_program(
         lines_resolved: 0,
         text_mismatch: false,
         text_sha256: String::new(),
+        builds: 1,
+        deployed_path: None,
+        requested_path: None,
+        debug_elf_path: None,
     };
 
     use object::{Object, ObjectSection};
@@ -361,25 +688,20 @@ fn resolve_program(
     // Identity of the code that actually ran, recorded before any of the ways
     // resolution can bail out — a report that resolved nothing still needs to
     // say which build it was about.
-    if let Some(text) = counters.elf.as_deref().and_then(text_of) {
-        report.text_sha256 = sha256_hex(&text);
+    if let Some(text) = counters.elf_text.as_deref() {
+        report.text_sha256 = sha256_hex(text);
     }
 
     // A registered sidecar wins, but only if it describes the code that actually
-    // ran; otherwise fall back to the deployed bytes, which carry DWARF in the
-    // stripped-symtab case.
-    let elf = match (debug_elf, counters.elf.as_deref()) {
-        (Some(sidecar), Some(deployed)) => {
-            if text_matches(text_of(sidecar).as_deref(), text_of(deployed).as_deref()) {
-                sidecar
-            } else {
-                report.text_mismatch = true;
-                return report;
-            }
+    // ran — the caller has checked that.
+    let elf = match (sidecar, counters.elf.as_deref()) {
+        (Sidecar::Matching(sidecar), _) => sidecar,
+        (Sidecar::Mismatch, _) => {
+            report.text_mismatch = true;
+            return report;
         }
-        (Some(sidecar), None) => sidecar,
-        (None, Some(deployed)) => deployed,
-        (None, None) => return report,
+        (Sidecar::None, Some(deployed)) => deployed,
+        (Sidecar::None, None) => return report,
     };
 
     let Ok(obj) = object::File::parse(elf) else {
@@ -389,9 +711,10 @@ fn resolve_program(
     report.has_debug_info = has_line_table(elf);
 
     let cache_key = format!(
-        "{}\u{3}{}\u{3}{}",
+        "{}\u{3}{}\u{3}{}\u{3}{}",
         program_id,
         report.text_sha256,
+        report.instructions_total,
         roots_fingerprint(roots)
     );
     let cached = lock!(rows_cache()).get(&cache_key).cloned();
@@ -742,17 +1065,59 @@ fn build_report(roots: &[(String, String)]) -> (LineCounts, Vec<ProgramReport>) 
     let mut lines: LineCounts = BTreeMap::new();
     let mut programs = Vec::new();
     for (program_id, program) in counters.programs.iter() {
-        let debug_elf = counters.debug_elfs.get(program_id).map(Vec::as_slice);
-        programs.push(resolve_program(
-            program_id,
-            program,
-            debug_elf,
-            &roots,
-            &mut lines,
-        ));
+        let elfs: &[DebugElf] = counters
+            .debug_elfs
+            .get(program_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let deployments: &[Deployment] = counters
+            .deployments
+            .get(program_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        for build in &program.builds {
+            let (sidecar, debug_elf_path) = choose_sidecar(elfs, build);
+            let mut report = resolve_program(program_id, build, sidecar, &roots, &mut lines);
+            report.builds = program.builds.len() as u64;
+            report.debug_elf_path = debug_elf_path;
+            if let Some(d) = deployments
+                .iter()
+                .rev()
+                .find(|d| d.text.is_some() && d.text == build.elf_text)
+            {
+                report.deployed_path = Some(d.path.clone());
+                report.requested_path = d.requested.clone();
+            }
+            programs.push(report);
+        }
     }
-    programs.sort_by(|a, b| a.program_id.cmp(&b.program_id));
+    programs.sort_by(|a, b| {
+        (&a.program_id, &a.deployed_path, &a.text_sha256)
+            .cmp(&(&b.program_id, &b.deployed_path, &b.text_sha256))
+    });
     (lines, programs)
+}
+
+/// The registered ELF that describes `build`: explicit registrations first,
+/// newest first within each. With none matching, the one a mismatch is
+/// reported against is chosen in the same order.
+fn choose_sidecar<'a>(elfs: &'a [DebugElf], build: &BuildCounters) -> (Sidecar<'a>, Option<String>) {
+    let ordered = || {
+        elfs.iter()
+            .rev()
+            .filter(|e| e.explicit)
+            .chain(elfs.iter().rev().filter(|e| !e.explicit))
+    };
+    if let Some(e) = ordered().find(|e| text_matches(e.text.as_deref(), build.elf_text.as_deref())) {
+        return (Sidecar::Matching(&e.bytes), e.path.clone());
+    }
+    match ordered().next() {
+        // Without the deployed ELF there is nothing to check against; the only
+        // registered source is the best there is.
+        Some(e) if build.elf.is_none() => (Sidecar::Matching(&e.bytes), e.path.clone()),
+        Some(e) => (Sidecar::Mismatch, e.path.clone()),
+        None => (Sidecar::None, None),
+    }
 }
 
 // --------------------------------------------------------------------------- #
@@ -803,11 +1168,12 @@ fn coverage_add_debug_elf(program_id: &str, path: &str) -> PyResult<()> {
     if !has_line_table(&bytes) {
         return Err(PyRuntimeError::new_err(format!(
             "{path} has no .debug_line section — build the program with \
-             `[profile.release] debug = true` and pass the unstripped ELF from \
-             target/sbpf-solana-solana/release/, not target/deploy/"
+             `wake-sol build --cov` (or `[profile.release] debug = true`) and pass \
+             the unstripped ELF from target/sbpf*-solana-solana/release/, not \
+             target/deploy/"
         )));
     }
-    register_debug_elf(address, bytes);
+    register_debug_elf(address, bytes, Some(path.to_string()), true);
     Ok(())
 }
 
@@ -836,6 +1202,10 @@ fn coverage_report(py: Python<'_>, roots: Vec<(String, String)>) -> PyResult<Py<
         d.set_item("lines_resolved", p.lines_resolved)?;
         d.set_item("text_mismatch", p.text_mismatch)?;
         d.set_item("text_sha256", &p.text_sha256)?;
+        d.set_item("builds", p.builds)?;
+        d.set_item("deployed_path", &p.deployed_path)?;
+        d.set_item("requested_path", &p.requested_path)?;
+        d.set_item("debug_elf_path", &p.debug_elf_path)?;
         progs.append(d)?;
     }
 
@@ -865,16 +1235,49 @@ fn to_lcov(lines: &LineCounts) -> String {
 }
 
 /// The build-identity sidecar: which build each program's line numbers describe.
+///
+/// A program normally has one entry. When several builds of it ran, the digests
+/// of those whose lines are in the report are listed under `builds`, and
+/// `text_sha256` holds the first of them, so a reader that knows only the
+/// single-build form still compares something meaningful.
 fn to_meta_json(programs: &[ProgramReport]) -> String {
+    let mut by_id: BTreeMap<&str, Vec<&ProgramReport>> = BTreeMap::new();
+    for p in programs {
+        by_id.entry(p.program_id.as_str()).or_default().push(p);
+    }
     let mut out = String::from("{\n  \"programs\": {\n");
-    for (i, p) in programs.iter().enumerate() {
+    for (i, (program_id, builds)) in by_id.iter().enumerate() {
         if i > 0 {
             out.push_str(",\n");
         }
+        let contributing: Vec<&&ProgramReport> = builds
+            .iter()
+            .filter(|p| p.lines_resolved > 0 && !p.text_mismatch)
+            .collect();
+        let chosen: Vec<&&ProgramReport> = if contributing.is_empty() {
+            builds.iter().collect()
+        } else {
+            contributing
+        };
+        let mut digests: Vec<&str> = chosen
+            .iter()
+            .map(|p| p.text_sha256.as_str())
+            .filter(|d| !d.is_empty())
+            .collect();
+        digests.sort_unstable();
+        digests.dedup();
+        let total = chosen.iter().map(|p| p.instructions_total).max().unwrap_or(0);
         out.push_str(&format!(
-            "    \"{}\": {{\n      \"text_sha256\": \"{}\",\n      \"instructions_total\": {}\n    }}",
-            p.program_id, p.text_sha256, p.instructions_total
+            "    \"{}\": {{\n      \"text_sha256\": \"{}\",\n      \"instructions_total\": {}",
+            program_id,
+            digests.first().copied().unwrap_or(""),
+            total
         ));
+        if digests.len() > 1 {
+            let list: Vec<String> = digests.iter().map(|d| format!("\"{d}\"")).collect();
+            out.push_str(&format!(",\n      \"builds\": [{}]", list.join(", ")));
+        }
+        out.push_str("\n    }");
     }
     out.push_str("\n  }\n}\n");
     out

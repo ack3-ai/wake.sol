@@ -1,6 +1,5 @@
 use std::collections::HashSet;
-use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
@@ -557,49 +556,6 @@ impl PyTxResult {
 /// `IndexMap::with_capacity(32)`), used to re-enable dedup after it's turned off.
 const DEFAULT_TX_HISTORY_CAP: usize = 32;
 
-/// Find the unstripped build matching a deployed `.so` and register it as the
-/// program's debug source for coverage.
-///
-/// `cargo build-sbf` writes two artifacts per build: the stripped
-/// `target/deploy/<name>.so` that gets deployed, and the full one under
-/// `target/sbpf-solana-solana/<profile>/<name>.so`. They come out of one
-/// compilation, so the latter's DWARF describes exactly the code that runs —
-/// and it cannot be deployed itself, because its symbol table makes agave's
-/// loader reject it once tracing is on (see `coverage`).
-///
-/// Best effort by design: a project laid out differently registers its ELF
-/// explicitly with `coverage.add_debug_elf` and nothing here has to know about
-/// it. A silent miss shows up as `has_debug_info: false` in the report rather
-/// than as wrong line numbers.
-fn register_sibling_debug_elf(path: &Path, program_id: Address) {
-    // A build stripped of `.symtab` but not of `.debug_*` is deployable *and*
-    // self-describing, so there is nothing to look up.
-    if let Ok(bytes) = std::fs::read(path) {
-        if coverage::has_line_table(&bytes) {
-            coverage::register_debug_elf(program_id, bytes);
-            return;
-        }
-    }
-    let (Some(name), Some(deploy_dir)) = (path.file_name(), path.parent()) else {
-        return;
-    };
-    if deploy_dir.file_name() != Some(OsStr::new("deploy")) {
-        return;
-    }
-    let Some(target) = deploy_dir.parent() else {
-        return;
-    };
-    for profile in ["release", "debug"] {
-        let candidate = target.join("sbpf-solana-solana").join(profile).join(name);
-        if let Ok(bytes) = std::fs::read(&candidate) {
-            if coverage::has_line_table(&bytes) {
-                coverage::register_debug_elf(program_id, bytes);
-                return;
-            }
-        }
-    }
-}
-
 fn base_svm(sigverify: bool, blockhash_check: bool, transaction_history: bool) -> InnerLiteSVM {
     // Register tracing is compiled into each program as it loads, so coverage
     // has to be decided here, at construction — `LiteSVM::new_debuggable(true)`
@@ -1046,16 +1002,21 @@ impl PyLiteSVM {
     ///
     /// Under `--coverage`, also looks for the unstripped sibling of `path` and
     /// registers it as the program's debug source (see :mod:`coverage`), so the
-    /// standard `cargo build-sbf` layout needs no extra wiring.
+    /// standard `cargo build-sbf` layout needs no extra wiring. If `path` is
+    /// `<target>/deploy/<name>.so` and `wake-sol build --cov` has built
+    /// `<target>/coverage/deploy/<name>.so`, that coverage build is deployed in
+    /// its place; it is refused if `path` is newer than it.
     fn add_program_from_file(
         &mut self,
         program_id: &Bound<'_, PyAny>,
         path: PathBuf,
     ) -> PyResult<()> {
         let program_id = PyPubkey::new(program_id)?;
-        if coverage::is_enabled() {
-            register_sibling_debug_elf(&path, program_id.inner);
-        }
+        let path = if coverage::is_enabled() {
+            coverage::prepare_deploy(program_id.inner, &path).map_err(PyRuntimeError::new_err)?
+        } else {
+            path
+        };
         self.inner
             .add_program_from_file(program_id.inner, path)
             .map_err(to_py_err)
