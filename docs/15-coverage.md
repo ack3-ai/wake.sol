@@ -43,6 +43,8 @@ Projects often need toolchain flags; give them after `--`:
 wake-sol build --cov --manifest-path programs/vault/Cargo.toml -- --tools-version v1.52 -- --locked
 ```
 
+Run it after the normal build (`anchor build` or `cargo build-sbf`) and after `wake-sol gen`, then `wake-sol test --cov`; [§1](01-getting-started.md#after-you-change-the-program) has the whole sequence and what each step is for.
+
 `<target>` is the folder `cargo metadata` reports, so a workspace member builds into the workspace's `target/coverage`, and `CARGO_TARGET_DIR` is honoured.
 
 ### What the settings are for

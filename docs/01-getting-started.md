@@ -75,6 +75,17 @@ assert sim.success
 
 ## After you change the program
 
+The full sequence, from an edit to a coverage report:
+
+```bash
+anchor build              # the .so and target/idl/<name>.json
+wake-sol gen              # pytypes/ from the IDL; only when the interface changed
+wake-sol build --cov      # the coverage build; after every change
+wake-sol test --cov       # runs the coverage build, writes .wake-sol/lcov.info
+```
+
+Keep this order. `wake-sol gen` needs the IDL, which `anchor build` writes and `wake-sol build --cov` does not. And `wake-sol build --cov` must come after `anchor build`: if the normal build in `target/deploy` changes after the coverage build, `wake-sol test --cov` refuses the coverage build as out of date. Without coverage, the last two steps are just `wake-sol test`.
+
 Tests run the `.so` you built, and generated builders come from the IDL, so after an edit some of these have to be redone. Which ones depends on what changed:
 
 | What changed | Rebuild the `.so` | Rebuild the IDL | `wake-sol gen` | `wake-sol build --cov` |
