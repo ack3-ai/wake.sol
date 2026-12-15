@@ -803,6 +803,13 @@ impl PyLiteSVM {
     /// re-enabled, restores litesvm's default window.
     #[setter]
     fn set_transaction_history(&mut self, value: bool) {
+        // No-op when unchanged: litesvm 0.12's history `set_capacity` shrinks the
+        // map to its current length when the new cap is not larger, so turning an
+        // already-on history "on" again could leave capacity 0 and silently stop
+        // the dedup (e.g. `FuzzTest.run(transaction_history=True)` under pytest).
+        if value == self.transaction_history {
+            return;
+        }
         let svm = std::mem::take(&mut self.inner);
         let cap = if value { DEFAULT_TX_HISTORY_CAP } else { 0 };
         self.inner = svm.with_transaction_history(cap);

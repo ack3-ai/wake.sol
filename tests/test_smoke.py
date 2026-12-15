@@ -722,10 +722,11 @@ def test_tx_skips_signing_when_sigverify_and_history_off():
 
 
 def test_tx_still_signs_when_history_on_and_sigverify_off():
-    # Regression guard: with transaction_history ON, signatures are the dedup key
-    # even when sigverify is off, so real signing must be kept — otherwise every tx
-    # would carry the all-zero signature and the second would collide as
-    # AlreadyProcessed. Distinct txs must both execute and carry real signatures.
+    # With transaction_history ON and sigverify off, tx still signs for real: the
+    # signing fast path needs both off. litesvm skips its duplicate check while
+    # sigverify is off, so placeholder signatures would not collide either; this
+    # pins that the fast path stays limited to both-off. Distinct txs must both
+    # execute and carry real signatures.
     svm.sigverify = False
     svm.transaction_history = True
     payer = Account.new()
@@ -739,6 +740,46 @@ def test_tx_still_signs_when_history_on_and_sigverify_off():
     assert res_b.success, res_b.error  # no false AlreadyProcessed
     assert res_a.signature != bytes(64)  # real signature, not a placeholder
     assert res_a.signature != res_b.signature
+
+
+def test_duplicate_tx_rejected_only_with_sigverify_on():
+    # litesvm 0.12 checks transaction history only while sigverify is on, and
+    # docs/01-getting-started.md and docs/05-svm-and-sysvars.md say so. If a
+    # litesvm upgrade changes that, this fails and the docs need updating.
+    svm.transaction_history = True
+    payer = Account.new()
+    svm.airdrop(payer, 1_000_000_000)
+    bob = Account.new()
+    ix = svm.system.transfer(1_000_000, from_=payer, to=bob)
+
+    svm.sigverify = False  # the pytest default
+    payer.tx(ix)
+    payer.tx(ix)  # byte-identical replay is not rejected
+    assert bob.lamports == 2_000_000
+
+    svm.sigverify = True
+    svm.expire_blockhash()  # new message, so the off-mode sends don't collide
+    payer.tx(ix)
+    with pytest.raises(SolanaError.AlreadyProcessed):
+        payer.tx(ix)
+    assert bob.lamports == 3_000_000
+
+
+def test_redundant_transaction_history_on_keeps_dedup():
+    # Setting transaction_history to True when it is already True must not
+    # touch litesvm's history: its set_capacity would shrink the empty map to
+    # capacity 0 and silently stop the dedup. FuzzTest.run(transaction_history=True)
+    # does exactly this under pytest, where the plugin already left it on.
+    svm.sigverify = True
+    assert svm.transaction_history is True
+    svm.transaction_history = True
+    payer = Account.new()
+    svm.airdrop(payer, 1_000_000_000)
+    bob = Account.new()
+    ix = svm.system.transfer(1_000_000, from_=payer, to=bob)
+    payer.tx(ix)
+    with pytest.raises(SolanaError.AlreadyProcessed):
+        payer.tx(ix)
 
 
 def test_tx_signs_for_real_when_sigverify_on():
