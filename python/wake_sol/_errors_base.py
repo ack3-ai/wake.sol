@@ -283,7 +283,18 @@ class ProgramError(TransactionFailed):
 
 class UnknownError(TransactionFailed):
     """A ``Custom(code)`` that matched no registered program and no framework
-    table — surfaced with its bare ``code`` rather than an invented name."""
+    table — surfaced with its bare ``code`` rather than an invented name.
+
+    ``hint`` says where the names are when an extension provides them (for
+    example Token-2022's, in ``wake-sol-spl``), and is ``None`` otherwise."""
+
+    def __init__(self, *, hint: str | None = None, **kwargs):
+        self.hint = hint
+        super().__init__(**kwargs)
+
+    def _headline(self) -> str:
+        head = super()._headline()
+        return f"{head}: {self.hint}" if self.hint else head
 
 
 # --- builtin (native) program error bases ---------------------------------- #
@@ -311,8 +322,9 @@ class SystemProgramError(ProgramError):
 
 class TokenError(ProgramError):
     """Any error from SPL Token or Token-2022 — the shared base of the two
-    programs' own bases, ``Token.Error`` and ``Token2022.Error``, which are
-    siblings. The named errors live on the builder classes, scoped to the program
-    that raises them: ``Token.InsufficientFunds`` (classic, codes 0..=19) and
-    ``Token2022.InsufficientFunds`` / ``Token2022.MintPaused`` (0..=68) are
-    different classes. Catch ``TokenError`` to match either program."""
+    programs' own bases, ``Token.Error`` and (from the wake-sol-spl extension)
+    ``Token2022.Error``, which are siblings. The named errors live on the builder
+    classes, scoped to the program that raises them: ``Token.InsufficientFunds``
+    (classic, codes 0..=19) and ``Token2022.InsufficientFunds`` /
+    ``Token2022.MintPaused`` (0..=68) are different classes. Catch ``TokenError``
+    to match either program."""

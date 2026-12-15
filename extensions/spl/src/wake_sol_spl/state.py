@@ -1,8 +1,8 @@
-"""Token state readers and the ``deal_token`` cheatcode, behind ``svm.token_mint``,
-``svm.token_account`` and ``svm.deal_token``.
+"""Token state readers and the ``deal_token`` cheatcode: ``token_mint(svm, ...)``,
+``token_account(svm, ...)`` and ``deal_token(svm, ...)``.
 
-These read or write chain state, so they hang off the SVM next to
-``svm.airdrop``, not off the pure ``svm.token`` / ``svm.token_2022`` builders.
+These read or write chain state, so they take the SVM as their first argument,
+unlike the pure ``Token`` / ``Token2022`` builders.
 
 Both SPL Token and Token-2022 are supported. The program is detected from the
 account's owner. Base state layouts are SPL Pack (``state.rs``): a mint is 82
@@ -18,10 +18,18 @@ import struct
 from dataclasses import dataclass, field
 from typing import Optional
 
-from ._addresses import NATIVE_MINT, NATIVE_MINT_2022, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID
-from ._native import Account, Pubkey
-from ._programs.token import AccountState
-from ._programs.token_2022 import ACCOUNT_BASE_LEN, MINT_BASE_LEN, ExtensionType
+from wake_sol import (
+    NATIVE_MINT,
+    NATIVE_MINT_2022,
+    TOKEN_2022_PROGRAM_ID,
+    TOKEN_PROGRAM_ID,
+    Account,
+    AccountState,
+    Pubkey,
+    Token,
+)
+
+from .token_2022 import ACCOUNT_BASE_LEN, MINT_BASE_LEN, ExtensionType, Token2022
 
 _E = ExtensionType
 _ACCOUNT_TYPE_MINT, _ACCOUNT_TYPE_ACCOUNT = 1, 2
@@ -97,7 +105,7 @@ class TokenMetadata:
 
 @dataclass(frozen=True)
 class TokenMint:
-    """A decoded mint (``svm.token_mint``). Extension fields are ``None`` when
+    """A decoded mint (``token_mint``). Extension fields are ``None`` when
     the mint does not carry that extension; ``extensions`` holds the raw value
     bytes of every extension present."""
 
@@ -124,7 +132,7 @@ class TokenMint:
 
 @dataclass(frozen=True)
 class TokenAccount:
-    """A decoded token account (``svm.token_account``). ``extensions`` holds the
+    """A decoded token account (``token_account``). ``extensions`` holds the
     raw value bytes of every extension present."""
 
     address: Pubkey
@@ -266,6 +274,11 @@ def _load(svm, address, what: str) -> tuple[Pubkey, bytes, Pubkey]:
 
 
 def token_mint(svm, address) -> TokenMint:
+    """Decode the mint at ``address``: supply, decimals, authorities, the
+    common Token-2022 extensions as typed fields (transfer fee, pausable,
+    default account state, metadata, ...) and every extension's raw bytes in
+    ``extensions``. Any owner other than the two token programs raises
+    ``ValueError``."""
     pubkey, data, owner = _load(svm, address, "mint")
     if len(data) < MINT_BASE_LEN:
         raise ValueError(f"{pubkey}: {len(data)} bytes is too short for a mint")
@@ -313,10 +326,15 @@ def token_mint(svm, address) -> TokenMint:
 
 
 def token_account(svm, address) -> TokenAccount:
+    """Decode the token account at ``address``: base fields (mint, owner,
+    amount, delegate, state, ...), the common Token-2022 extensions as typed
+    fields, and every extension's raw bytes in ``extensions``. The program
+    (SPL Token or Token-2022) is detected from the owner; any other owner
+    raises ``ValueError``."""
     pubkey, data, owner = _load(svm, address, "token account")
     if len(data) < ACCOUNT_BASE_LEN:
         raise ValueError(f"{pubkey}: {len(data)} bytes is not a token account "
-                         "(a mint, perhaps? use svm.token_mint)")
+                         "(a mint, perhaps? use token_mint)")
     ext = _tlv(data, ACCOUNT_BASE_LEN, _ACCOUNT_TYPE_ACCOUNT, "token account", pubkey)
     withheld, cpi_guard, memo, immutable, non_transferable = 0, False, False, False, False
     if ext:
@@ -352,10 +370,14 @@ _DEAL_PAYER_NAME = "wake_sol.deal_token.payer"
 
 
 def deal_token(svm, owner, mint, amount: int, adjust_supply: bool = True) -> Account:
-    """Set ``owner``'s balance of ``mint`` to ``amount``; see ``LiteSVM.deal_token``."""
-    from ._programs.token import Token
-    from ._programs.token_2022 import Token2022
-
+    """**Cheatcode.** Set ``owner``'s balance of ``mint`` to ``amount`` and
+    return the associated token account. A missing account is first created
+    with the real ATA instruction (so Token-2022 sizing and required
+    extensions are right), paid by a fixed internal payer; then only the
+    ``amount`` bytes are written, keeping every extension. With
+    ``adjust_supply`` (default) the mint's supply moves by the same
+    difference, so supply invariants hold. Works for both token programs and
+    on forks. The native (wrapped SOL) mints raise ``NotImplementedError``."""
     if not 0 <= amount < 2**64:
         raise ValueError(f"amount {amount} does not fit in a u64")
     mint_acc = Account(mint, svm)

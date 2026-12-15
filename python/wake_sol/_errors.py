@@ -20,7 +20,7 @@ Hierarchy (the vocabulary you pass to ``must_fail`` / ``may_fail`` / catch)::
     │   ├─ SystemProgramError.<Name>      # builtin: native System program
     │   └─ TokenError                     # builtin: either token program
     │       ├─ Token.Error.<Name>         #   classic SPL Token (Token.<Name>)
-    │       └─ Token2022.Error.<Name>     #   Token-2022 (Token2022.<Name>)
+    │       └─ Token2022.Error.<Name>     #   Token-2022, from the wake-sol-spl extension
     └─ UnknownError                       # a Custom(code) matched by nobody
 
 The base classes live in :mod:`._errors_base`; the concrete leaf classes are real
@@ -28,8 +28,11 @@ The base classes live in :mod:`._errors_base`; the concrete leaf classes are rea
 checkers see ``AnchorError.ConstraintSeeds`` etc.). This module attaches those
 leaves onto their bases at import (the ``setattr`` loop below) and owns the
 raise-path resolver :func:`build`. The token leaves are the exception: like a
-generated program's, they hang off the builder classes (``Token.InsufficientFunds``,
-``Token2022.MintPaused``), which import them in their class bodies.
+generated program's, they hang off the builder class (``Token.InsufficientFunds``),
+which imports them in its class body. Token-2022's catalog belongs to the
+``wake-sol-spl`` extension, which registers it with ``register_errors(...,
+fallback=False)``; until it is imported, a Token-2022 code raises ``UnknownError``
+with a hint naming the extension.
 
 The raised instance carries the error-intrinsic scalars flat (``code``,
 ``instruction_index``, ``account_index``) and links the execution receipt as
@@ -67,7 +70,6 @@ from ._errors_catalog.anchor import BY_CODE as _ANCHOR_BY_CODE
 from ._errors_catalog.solana import BY_NAME as _SOLANA_BY_NAME
 from ._errors_catalog.system import BY_CODE as _SYSTEM_BY_CODE
 from ._errors_catalog.token import BY_CODE as _TOKEN_BY_CODE
-from ._errors_catalog.token_2022 import BY_CODE as _TOKEN_2022_BY_CODE
 
 ANCHOR_USER_ERROR_OFFSET = 6000
 
@@ -90,13 +92,25 @@ def _attach_leaves() -> None:
 _attach_leaves()
 
 # Originating-program address (base58) -> that program's {code: class} table.
+# A program listed here never falls through to the Anchor or user tables: its
+# codes start at 0 and would otherwise be read as Anchor codes. Extensions add to
+# it with ``register_errors(..., fallback=False)``.
 _BUILTIN_BY_PROGRAM: dict[str, dict[int, type]] = {
     str(SYSTEM_PROGRAM_ID): _SYSTEM_BY_CODE,
-    # Each token program resolves to its own classes. Classic Token's table
-    # stops at 19, so a code past that from it stays UnknownError instead of
-    # being read as a Token-2022-only variant.
+    # Classic Token's table stops at 19, so a code past that from it stays
+    # UnknownError instead of being read as a Token-2022-only variant.
     str(TOKEN_PROGRAM_ID): _TOKEN_BY_CODE,
-    str(TOKEN_2022_PROGRAM_ID): _TOKEN_2022_BY_CODE,
+    # Token-2022's table comes from the wake-sol-spl extension. Until it is
+    # imported every Token-2022 code is UnknownError, never a classic Token class:
+    # a test must not match differently depending on whether it was imported.
+    str(TOKEN_2022_PROGRAM_ID): {},
+}
+
+# Shown on an UnknownError from a program whose error names an extension provides;
+# removed when that extension registers its catalog.
+_UNKNOWN_HINTS: dict[str, str] = {
+    str(TOKEN_2022_PROGRAM_ID): "Token-2022 error names come from the wake-sol-spl "
+                                "extension: import wake_sol_spl",
 }
 
 
@@ -115,7 +129,7 @@ _BUILTIN_BY_PROGRAM: dict[str, dict[int, type]] = {
 _PROGRAM_BY_CODE: dict[tuple[str | None, int], type] = {}
 
 
-def register_errors(base_cls: type, program_id=None) -> None:
+def register_errors(base_cls: type, program_id=None, *, fallback: bool = True) -> None:
     """Register a generated ``<Program>Error`` base so its ``Custom`` codes
     resolve to their specific subclasses on the raise path.
 
@@ -124,13 +138,27 @@ def register_errors(base_cls: type, program_id=None) -> None:
     codes are registered unscoped and match a failure from *any* program, which
     is the pre-existing behaviour and is ambiguous by construction.
 
+    With ``fallback=False`` (needs ``program_id``) the table is the program's
+    only one: a code it lacks raises ``UnknownError`` instead of falling back to
+    unscoped registrations and Anchor's framework codes. Use it for a native
+    program whose codes start at 0, as the core does for System and SPL Token.
+
     Re-registering the same program refreshes its classes.
     """
     key = str(program_id) if program_id is not None else None
+    table = {}
     for sub in base_cls.__subclasses__():
         code = getattr(sub, "code", None)
         if code is not None:
-            _PROGRAM_BY_CODE[(key, code)] = sub
+            table[code] = sub
+    if not fallback:
+        if key is None:
+            raise ValueError("register_errors(fallback=False) needs a program_id")
+        _BUILTIN_BY_PROGRAM[key] = table
+        _UNKNOWN_HINTS.pop(key, None)
+        return
+    for code, sub in table.items():
+        _PROGRAM_BY_CODE[(key, code)] = sub
 
 
 def build(code=None, native=None, instruction_index=None, account_index=None,
@@ -161,7 +189,8 @@ def build(code=None, native=None, instruction_index=None, account_index=None,
             cls = builtin.get(code)  # program-scoped: no fall-through to Anchor/user tables
             if cls is None:
                 return UnknownError(code=code, instruction_index=instruction_index,
-                                    account_index=account_index)
+                                    account_index=account_index,
+                                    hint=_UNKNOWN_HINTS.get(program_id))
             return cls(code=code, instruction_index=instruction_index,
                        account_index=account_index)
         # Scoped to the failing program first; only then the unscoped entries,

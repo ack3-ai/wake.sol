@@ -2,10 +2,11 @@
 Token-2022 program LiteSVM preloads (program@v10.0.0) and matched by type.
 
 The CPI-guard errors need a program that calls Token-2022 through CPI:
-`programs/native-cpi-forwarder` (build it with
-`cd programs/native-cpi-forwarder && cargo build-sbf`; those tests skip without
-it). Codes reachable only through confidential transfers, scaled UI amounts or
-interest-bearing mints are covered by the catalog tests in `test_errors.py`.
+`extensions/spl/programs/native-cpi-forwarder` (build it with
+`cd extensions/spl/programs/native-cpi-forwarder && cargo build-sbf`; those tests
+skip without it). Codes reachable only through confidential transfers, scaled UI
+amounts or interest-bearing mints are covered by the catalog tests in
+`test_spl_errors.py`.
 """
 
 from pathlib import Path
@@ -16,17 +17,16 @@ from wake_sol import (
     Account,
     AccountMeta,
     AuthorityType,
-    ExtensionType as E,
     Instruction,
     Pubkey,
     Token,
-    Token2022,
     TokenError,
     must_fail,
     svm,
 )
+from wake_sol_spl import ExtensionType as E, Token2022
 
-T = svm.token_2022
+T = Token2022
 DEC = 6
 
 FORWARDER_SO = (Path(__file__).parent.parent
@@ -34,7 +34,7 @@ FORWARDER_SO = (Path(__file__).parent.parent
 FORWARDER = Pubkey(bytes([0xF0] * 32))
 needs_forwarder = pytest.mark.skipif(
     not FORWARDER_SO.exists(),
-    reason="native-cpi-forwarder build missing (run: cd programs/native-cpi-forwarder "
+    reason="native-cpi-forwarder build missing (run: cd extensions/spl/programs/native-cpi-forwarder "
            "&& cargo build-sbf)")
 
 

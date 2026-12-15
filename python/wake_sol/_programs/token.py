@@ -4,9 +4,11 @@ Ported to the unified convention: data args positional, accounts keyword-only.
 Token is **not** Borsh (SPL Pack), so each instruction records
 ``serialization=PACK`` and the hand-written decode closures are supplied as
 ``decode_overrides``. Wire bytes are unchanged (golden-byte tested). Token-2022
-shares the classic base instruction set: ``token_2022.Token2022`` subclasses
-:class:`Token` and registers the base set plus its extensions. Layouts follow
-token-2022 program@v10.0.0 (``interface/src/instruction.rs``).
+shares the classic base instruction set, so the base set is registered under
+both program ids and Token-2022 transactions decode out of the box. The
+``wake-sol-spl`` extension adds Token-2022's builder (a :class:`Token` subclass),
+its extension instructions and its error names. Layouts follow token-2022
+program@v10.0.0 (``interface/src/instruction.rs``).
 """
 
 from __future__ import annotations
@@ -127,7 +129,7 @@ _AUTHORITY_VALUES = frozenset(int(a) for a in AuthorityType)
 class Token:
     """Builder namespace for SPL Token instructions (reached via ``svm.token``).
 
-    Targets classic Token. :class:`~wake_sol.Token2022` (``svm.token_2022``)
+    Targets classic Token. ``Token2022`` in the ``wake-sol-spl`` extension
     inherits every method unchanged and sends to Token-2022 instead."""
 
     program_id = Pubkey(TOKEN_PROGRAM)
@@ -477,7 +479,7 @@ class Token:
 
 
 # --------------------------------------------------------------------------- #
-# registration (Token-2022 reuses the base set; see `token_2022`)
+# registration (the base set, under both token program ids)
 # --------------------------------------------------------------------------- #
 _OVERRIDES = {
     "initialize_mint2": _initialize_mint,
@@ -502,7 +504,8 @@ _OVERRIDES = {
 
 def base_interface(program_id: str, name: str):
     """The shared base instruction set as an unregistered interface. Classic Token
-    registers it as is; ``token_2022`` adds its extension instructions first."""
+    registers it as is. Public as ``wake_sol.ext.token_base_interface``, for an
+    extension that adds a program's own instructions on top (Token-2022)."""
     iface = build_interface_from_module(__name__, Token, program_id, name,
                                         decode_overrides=_OVERRIDES)
     # decode-only instructions (no builder method)
@@ -516,4 +519,6 @@ def base_interface(program_id: str, name: str):
 
 
 register(base_interface(TOKEN_PROGRAM, "Token Program"))
-# Token-2022's interface (base set + extensions) is registered by `token_2022`.
+# Token-2022 runs the same base set. The wake-sol-spl extension replaces this
+# registration with one that also decodes Token-2022's extension instructions.
+register(base_interface(TOKEN_2022_PROGRAM, "Token-2022 Program"))

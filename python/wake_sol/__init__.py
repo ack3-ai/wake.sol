@@ -45,15 +45,6 @@ from . import _labels as _labels  # noqa: F401  (label store; Account.label dele
 from . import _programs as _programs  # noqa: F401  (registers built-in decoders)
 from ._programs.system import System
 from ._programs.token import AccountState, AuthorityType, Token
-from ._programs.token_2022 import ExtensionType, Token2022
-from ._token_state import (
-    MetadataPointer,
-    TokenAccount,
-    TokenMetadata,
-    TokenMint,
-    TransferFee,
-    TransferFeeConfig,
-)
 from . import ed25519 as ed25519  # noqa: F401  (precompile module; registers decoder)
 from . import secp256k1 as secp256k1  # noqa: F401  (precompile module; registers decoder)
 from . import secp256r1 as secp256r1  # noqa: F401  (precompile module; registers decoder)
@@ -75,10 +66,10 @@ from ._errors import (
     register_errors,
 )
 
-#: Any error from one token program, as generated programs alias theirs
-#: (``MyProgramError = MyProgram.Error``). ``TokenError`` matches either.
+#: Any error from classic SPL Token, as generated programs alias theirs
+#: (``MyProgramError = MyProgram.Error``). ``TokenError`` also matches Token-2022's
+#: (from the wake-sol-spl extension).
 SplTokenError = Token.Error
-Token2022Error = Token2022.Error
 
 #: The process-global SVM, created once in Rust. This is the implicit target
 #: for ``Account(...)`` when no ``svm=`` is passed. Make separate chains with
@@ -96,16 +87,8 @@ __all__ = [
     "AccountMeta",
     "AccountState",
     "AuthorityType",
-    "ExtensionType",
-    "MetadataPointer",
     "System",
     "Token",
-    "Token2022",
-    "TokenAccount",
-    "TokenMetadata",
-    "TokenMint",
-    "TransferFee",
-    "TransferFeeConfig",
     "AnchorError",
     "CallTrace",
     "Clock",
@@ -136,7 +119,6 @@ __all__ = [
     "SolanaError",
     "SplTokenError",
     "SystemProgramError",
-    "Token2022Error",
     "TokenError",
     "TracedInstruction",
     "TransactionFailed",

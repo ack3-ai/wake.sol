@@ -1,10 +1,9 @@
 """Behaviour of the token builders against LiteSVM's preloaded SPL Token and
-Token-2022 (program@v10.0.0), read back through `svm.token_account` /
-`svm.token_mint`; plus `svm.deal_token`, `Account.named` and the token
-address constants.
+Token-2022 (program@v10.0.0), read back through `token_account` /
+`token_mint`; plus `deal_token`.
 
 Every base-builder test is parametrized over both programs, so code written
-against `svm.token` runs unchanged against `svm.token_2022`.
+against `Token` runs unchanged against `Token2022`.
 """
 
 import base64
@@ -19,30 +18,37 @@ from wake_sol import (
     AccountMeta,
     AccountState,
     AuthorityType,
-    ExtensionType as E,
     Instruction,
     LiteSVM,
     MEMO_PROGRAM_ID,
-    MetadataPointer,
     NATIVE_MINT,
     NATIVE_MINT_2022,
     Pubkey,
     TOKEN_2022_PROGRAM_ID,
     TOKEN_PROGRAM_ID,
-    TokenAccount,
     TokenError,
+    must_fail,
+    random,
+    Token,
+    svm,
+)
+from wake_sol_spl import (
+    ExtensionType as E,
+    MetadataPointer,
+    Token2022,
+    TokenAccount,
     TokenMetadata,
     TokenMint,
     TransferFee,
     TransferFeeConfig,
-    must_fail,
-    random,
-    svm,
+    deal_token,
+    token_account,
+    token_mint,
 )
 
-T22 = svm.token_2022
+T22 = Token2022
 DEC = 6
-BOTH = pytest.mark.parametrize("tok", [svm.token, svm.token_2022], ids=["token", "token_2022"])
+BOTH = pytest.mark.parametrize("tok", [Token, Token2022], ids=["token", "token_2022"])
 
 
 def funded():
@@ -78,19 +84,19 @@ def open_ata(tok, admin, owner, mint, amount=0):
 def test_mint_and_account_readers(tok):
     admin, alice = funded(), funded()
     mint = make_mint(tok, admin)
-    m = svm.token_mint(mint)
+    m = token_mint(svm, mint)
     assert isinstance(m, TokenMint)
     assert (m.program_id, m.supply, m.decimals, m.is_initialized) == (tok.program_id, 0, DEC, True)
     assert m.mint_authority == admin.pubkey and m.freeze_authority == admin.pubkey
     assert m.extensions == {} and m.transfer_fee_config is None
 
     a = open_ata(tok, admin, alice, mint, 500)
-    acct = svm.token_account(a)
+    acct = token_account(svm, a)
     assert isinstance(acct, TokenAccount)
     assert (acct.mint, acct.owner, acct.amount) == (mint.pubkey, alice.pubkey, 500)
     assert acct.state == AccountState.Initialized and not acct.frozen
     assert acct.delegate is None and acct.is_native is None and acct.close_authority is None
-    assert svm.token_mint(mint).supply == 500
+    assert token_mint(svm, mint).supply == 500
     # Token-2022 ATAs carry ImmutableOwner; classic ones have no extensions
     assert acct.immutable_owner == (tok is T22)
 
@@ -102,8 +108,8 @@ def test_mint_to_and_burn(tok):
     a = open_ata(tok, admin, alice, mint)
     admin.tx(tok.mint_to(70, mint=mint, account=a, authority=admin))
     alice.tx(tok.burn(20, account=a, mint=mint, authority=alice))
-    assert svm.token_account(a).amount == 50
-    assert svm.token_mint(mint).supply == 50
+    assert token_account(svm, a).amount == 50
+    assert token_mint(svm, mint).supply == 50
 
 
 @BOTH
@@ -112,19 +118,19 @@ def test_freeze_and_thaw(tok):
     mint = make_mint(tok, admin)
     a, b = open_ata(tok, admin, alice, mint, 10), open_ata(tok, admin, bob, mint)
     admin.tx(tok.freeze_account(account=a, mint=mint, authority=admin))
-    assert svm.token_account(a).frozen
+    assert token_account(svm, a).frozen
     with must_fail(tok.AccountFrozen):
         alice.tx(tok.transfer_checked(1, DEC, source=a, mint=mint, destination=b,
                                       authority=alice))
     admin.tx(tok.thaw_account(account=a, mint=mint, authority=admin))
-    assert svm.token_account(a).state == AccountState.Initialized
+    assert token_account(svm, a).state == AccountState.Initialized
 
 
 @BOTH
 def test_errors_match_only_the_raising_program(tok):
     # The same InsufficientFunds (code 1), raised on chain by each program,
     # matches that program's class and TokenError, never the other program's.
-    other = T22 if tok is svm.token else svm.token
+    other = T22 if tok is Token else Token
     admin, alice, bob = funded(), funded(), funded()
     mint = make_mint(tok, admin)
     a, b = open_ata(tok, admin, alice, mint, 5), open_ata(tok, admin, bob, mint)
@@ -158,11 +164,11 @@ def test_approve_checked_and_delegate_spend(tok):
     mint = make_mint(tok, admin)
     a, b = open_ata(tok, admin, alice, mint, 100), open_ata(tok, admin, bob, mint)
     alice.tx(tok.approve_checked(30, DEC, source=a, mint=mint, delegate=bob, authority=alice))
-    acct = svm.token_account(a)
+    acct = token_account(svm, a)
     assert acct.delegate == bob.pubkey and acct.delegated_amount == 30
     bob.tx(tok.transfer_checked(30, DEC, source=a, mint=mint, destination=b, authority=bob))
-    assert svm.token_account(a).delegated_amount == 0
-    assert svm.token_account(b).amount == 30
+    assert token_account(svm, a).delegated_amount == 0
+    assert token_account(svm, b).amount == 30
 
 
 @BOTH
@@ -171,11 +177,11 @@ def test_set_authority(tok):
     mint = make_mint(tok, admin)
     admin.tx(tok.set_authority(AuthorityType.MintTokens, newbie, account=mint, authority=admin))
     admin.tx(tok.set_authority(AuthorityType.FreezeAccount, None, account=mint, authority=admin))
-    m = svm.token_mint(mint)
+    m = token_mint(svm, mint)
     assert m.mint_authority == newbie.pubkey and m.freeze_authority is None
     a = open_ata(tok, admin, alice, mint)
     alice.tx(tok.set_authority(AuthorityType.CloseAccount, newbie, account=a, authority=alice))
-    assert svm.token_account(a).close_authority == newbie.pubkey
+    assert token_account(svm, a).close_authority == newbie.pubkey
 
 
 @BOTH
@@ -185,7 +191,7 @@ def test_create_ata_idempotent(tok):
     admin.tx(tok.create_ata_idempotent(admin, alice, mint))
     svm.expire_blockhash()
     admin.tx(tok.create_ata_idempotent(admin, alice, mint))   # exists: no-op
-    assert svm.token_account(tok.ata_address(alice, mint)).owner == alice.pubkey
+    assert token_account(svm, tok.ata_address(alice, mint)).owner == alice.pubkey
 
 
 @BOTH
@@ -198,11 +204,11 @@ def test_initialize_immutable_owner(tok):
                                        tok.program_id, from_=alice, to=acct),
              tok.initialize_immutable_owner(account=acct),
              tok.initialize_account3(alice, account=acct, mint=mint))
-    assert svm.token_account(acct).immutable_owner == (tok is T22)
+    assert token_account(svm, acct).immutable_owner == (tok is T22)
 
 
-@pytest.mark.parametrize("tok, native", [(svm.token, NATIVE_MINT),
-                                         (svm.token_2022, NATIVE_MINT_2022)],
+@pytest.mark.parametrize("tok, native", [(Token, NATIVE_MINT),
+                                         (Token2022, NATIVE_MINT_2022)],
                          ids=["token", "token_2022"])
 def test_sync_native(tok, native):
     alice = funded()
@@ -219,12 +225,12 @@ def test_sync_native(tok, native):
         svm.set_account(native, lamports=10**9, data=bytes(mint), owner=tok.program_id)
     alice.tx(tok.create_ata(alice, alice, native))
     wsol = Account(tok.ata_address(alice, native))
-    assert svm.token_account(wsol).amount == 0
-    rent = svm.token_account(wsol).is_native
+    assert token_account(svm, wsol).amount == 0
+    rent = token_account(svm, wsol).is_native
     assert rent == wsol.lamports
     wsol.lamports = wsol.lamports + 5_000
     alice.tx(tok.sync_native(account=wsol))
-    assert svm.token_account(wsol).amount == 5_000
+    assert token_account(svm, wsol).amount == 5_000
 
 
 # --------------------------------------------------------------------------- #
@@ -239,12 +245,12 @@ def fee_mint(admin, bps=250, max_fee=5_000):
 def test_transfer_fee_withheld_harvest_and_withdraw():
     admin, alice, bob = funded(), funded(), funded()
     mint = fee_mint(admin, bps=250, max_fee=5_000)
-    cfg = svm.token_mint(mint).transfer_fee_config
+    cfg = token_mint(svm, mint).transfer_fee_config
     assert cfg.newer_transfer_fee == TransferFee(0, 5_000, 250)
     assert cfg.transfer_fee_config_authority == admin.pubkey
     a, b = open_ata(T22, admin, alice, mint, 10**6), open_ata(T22, admin, bob, mint)
-    assert svm.token_account(b).withheld_amount == 0
-    assert E.TransferFeeAmount in svm.token_account(b).extensions
+    assert token_account(svm, b).withheld_amount == 0
+    assert E.TransferFeeAmount in token_account(svm, b).extensions
 
     total_fee = 0
     for amount in (1, 39, 40, 41, 12_345, 400_000):   # ceil, then capped at 5_000
@@ -253,18 +259,18 @@ def test_transfer_fee_withheld_harvest_and_withdraw():
                                                destination=b, authority=alice))
         total_fee += fee
     assert [cfg.fee(x) for x in (1, 39, 40, 41, 400_000)] == [1, 1, 1, 2, 5_000]
-    acct = svm.token_account(b)
+    acct = token_account(svm, b)
     assert acct.withheld_amount == total_fee
     assert acct.amount == 1 + 39 + 40 + 41 + 12_345 + 400_000 - total_fee
 
     alice.tx(T22.harvest_withheld_tokens_to_mint(mint=mint, sources=[b]))
-    assert svm.token_account(b).withheld_amount == 0
-    assert svm.token_mint(mint).transfer_fee_config.withheld_amount == total_fee
+    assert token_account(svm, b).withheld_amount == 0
+    assert token_mint(svm, mint).transfer_fee_config.withheld_amount == total_fee
     treasury = open_ata(T22, admin, admin, mint)
     admin.tx(T22.withdraw_withheld_tokens_from_mint(mint=mint, destination=treasury,
                                                     authority=admin))
-    assert svm.token_account(treasury).amount == total_fee
-    assert svm.token_mint(mint).transfer_fee_config.withheld_amount == 0
+    assert token_account(svm, treasury).amount == total_fee
+    assert token_mint(svm, mint).transfer_fee_config.withheld_amount == 0
 
 
 def test_withdraw_withheld_from_accounts():
@@ -276,8 +282,8 @@ def test_withdraw_withheld_from_accounts():
     treasury = open_ata(T22, admin, admin, mint)
     admin.tx(T22.withdraw_withheld_tokens_from_accounts(mint=mint, destination=treasury,
                                                         authority=admin, sources=[b]))
-    assert svm.token_account(treasury).amount == 100
-    assert svm.token_account(b).withheld_amount == 0
+    assert token_account(svm, treasury).amount == 100
+    assert token_account(svm, b).withheld_amount == 0
 
 
 def test_transfer_fee_changes_across_epochs():
@@ -285,7 +291,7 @@ def test_transfer_fee_changes_across_epochs():
     mint = fee_mint(admin, bps=100, max_fee=10**9)
     a, b = open_ata(T22, admin, alice, mint, 10**6), open_ata(T22, admin, bob, mint)
     admin.tx(T22.set_transfer_fee(500, 10**9, mint=mint, authority=admin))
-    cfg = svm.token_mint(mint).transfer_fee_config
+    cfg = token_mint(svm, mint).transfer_fee_config
     epoch = svm.clock.epoch
     assert cfg.older_transfer_fee.basis_points == 100
     assert cfg.newer_transfer_fee == TransferFee(epoch + 2, 10**9, 500)
@@ -294,25 +300,25 @@ def test_transfer_fee_changes_across_epochs():
 
     alice.tx(T22.transfer_checked(10_000, DEC, source=a, mint=mint, destination=b,
                                   authority=alice))
-    assert svm.token_account(b).withheld_amount == 100
+    assert token_account(svm, b).withheld_amount == 100
 
     svm.set_clock(epoch=epoch + 2)
     assert cfg.fee(20_000) == 1_000                     # default epoch follows the clock
     alice.tx(T22.transfer_checked(20_000, DEC, source=a, mint=mint, destination=b,
                                   authority=alice))
-    assert svm.token_account(b).withheld_amount == 100 + 1_000
+    assert token_account(svm, b).withheld_amount == 100 + 1_000
 
 
 def test_default_account_state():
     admin, alice = funded(), funded()
     mint = make_mint(T22, admin, [E.DefaultAccountState],
                      lambda m: T22.initialize_default_account_state(AccountState.Frozen, mint=m))
-    assert svm.token_mint(mint).default_account_state == AccountState.Frozen
-    assert svm.token_account(open_ata(T22, admin, alice, mint)).frozen
+    assert token_mint(svm, mint).default_account_state == AccountState.Frozen
+    assert token_account(svm, open_ata(T22, admin, alice, mint)).frozen
     admin.tx(T22.update_default_account_state(AccountState.Initialized, mint=mint,
                                               freeze_authority=admin))
-    assert svm.token_mint(mint).default_account_state == AccountState.Initialized
-    assert not svm.token_account(open_ata(T22, admin, funded(), mint)).frozen
+    assert token_mint(svm, mint).default_account_state == AccountState.Initialized
+    assert not token_account(svm, open_ata(T22, admin, funded(), mint)).frozen
 
 
 def test_cpi_guard_and_memo_transfer_toggle():
@@ -321,12 +327,12 @@ def test_cpi_guard_and_memo_transfer_toggle():
     a, b = open_ata(T22, admin, alice, mint, 100), open_ata(T22, admin, bob, mint)
     bob.tx(T22.reallocate([E.CpiGuard, E.MemoTransfer], account=b, payer=bob, owner=bob))
     assert len(b.data) == T22.account_len([E.ImmutableOwner, E.CpiGuard, E.MemoTransfer])
-    acct = svm.token_account(b)
+    acct = token_account(svm, b)
     assert not acct.cpi_guard and not acct.memo_required
 
     bob.tx(T22.enable_cpi_guard(account=b, owner=bob),
            T22.enable_required_memo_transfers(account=b, owner=bob))
-    acct = svm.token_account(b)
+    acct = token_account(svm, b)
     assert acct.cpi_guard and acct.memo_required
 
     with must_fail(T22.NoMemo):
@@ -335,11 +341,11 @@ def test_cpi_guard_and_memo_transfer_toggle():
     memo = Instruction(MEMO_PROGRAM_ID, [AccountMeta(alice, True, False)], b"hi")
     alice.tx(memo, T22.transfer_checked(2, DEC, source=a, mint=mint, destination=b,
                                         authority=alice))
-    assert svm.token_account(b).amount == 2
+    assert token_account(svm, b).amount == 2
 
     bob.tx(T22.disable_cpi_guard(account=b, owner=bob),
            T22.disable_required_memo_transfers(account=b, owner=bob))
-    acct = svm.token_account(b)
+    acct = token_account(svm, b)
     assert not acct.cpi_guard and not acct.memo_required
 
 
@@ -347,13 +353,13 @@ def test_pausable():
     admin, alice, bob = funded(), funded(), funded()
     mint = make_mint(T22, admin, [E.Pausable],
                      lambda m: T22.initialize_pausable_config(admin, mint=m))
-    m = svm.token_mint(mint)
+    m = token_mint(svm, mint)
     assert m.paused is False and m.pause_authority == admin.pubkey
     admin.tx(T22.pause(mint=mint, authority=admin))
-    assert svm.token_mint(mint).paused is True
+    assert token_mint(svm, mint).paused is True
     admin.tx(T22.resume(mint=mint, authority=admin))
-    assert svm.token_mint(mint).paused is False
-    assert svm.token_mint(make_mint(T22, admin)).paused is None   # no extension
+    assert token_mint(svm, mint).paused is False
+    assert token_mint(svm, make_mint(T22, admin)).paused is None   # no extension
 
 
 def test_mint_close_authority_permanent_delegate_non_transferable():
@@ -363,11 +369,11 @@ def test_mint_close_authority_permanent_delegate_non_transferable():
                      lambda m: T22.initialize_mint_close_authority(admin, mint=m),
                      lambda m: T22.initialize_permanent_delegate(boss, mint=m),
                      lambda m: T22.initialize_non_transferable_mint(mint=m))
-    m = svm.token_mint(mint)
+    m = token_mint(svm, mint)
     assert m.mint_close_authority == admin.pubkey and m.permanent_delegate == boss.pubkey
     assert m.non_transferable
     a = open_ata(T22, admin, alice, mint, 10)
-    assert svm.token_account(a).non_transferable
+    assert token_account(svm, a).non_transferable
     # the permanent delegate may burn from any account
     boss.tx(T22.burn_checked(10, DEC, account=a, mint=mint, authority=boss))
     admin.tx(T22.close_account(account=mint, destination=admin, owner=admin))
@@ -391,7 +397,7 @@ def test_metadata_pointer_and_token_metadata():
              T22.initialize_metadata_pointer(admin, mint, mint=mint),
              T22.initialize_mint2(DEC, admin, None, mint=mint),
              init_metadata)
-    m = svm.token_mint(mint)
+    m = token_mint(svm, mint)
     assert m.metadata_pointer.authority == admin.pubkey
     assert m.metadata_pointer.metadata_address == mint.pubkey
     md = m.metadata
@@ -405,7 +411,7 @@ def test_raw_extension_bytes_for_uncommon_extensions():
     admin = funded()
     mint = make_mint(T22, admin, [E.MintCloseAuthority],
                      lambda m: T22.initialize_mint_close_authority(admin, mint=m))
-    assert svm.token_mint(mint).extensions[E.MintCloseAuthority] == bytes(admin.pubkey)
+    assert token_mint(svm, mint).extensions[E.MintCloseAuthority] == bytes(admin.pubkey)
 
 
 def test_mint_len_is_what_token_2022_accepts():
@@ -418,7 +424,7 @@ def test_mint_len_is_what_token_2022_accepts():
                      lambda m: T22.initialize_transfer_fee_config(admin, admin, 1, 1, mint=m),
                      lambda m: T22.initialize_non_transferable_mint(mint=m))
     assert len(mint.data) == T22.mint_len(exts) == 354
-    assert set(svm.token_mint(mint).extensions) == set(exts)
+    assert set(token_mint(svm, mint).extensions) == set(exts)
 
 
 # --------------------------------------------------------------------------- #
@@ -482,11 +488,11 @@ def _check_exact(got, expected):
                          ids=["token", "token_2022"])
 def test_reader_base_fields_exact(program):
     mint = _put(program, _mint_base(_pk(1), 123_456, 9, _pk(2)))
-    _check_exact(svm.token_mint(mint), TokenMint(
+    _check_exact(token_mint(svm, mint), TokenMint(
         address=mint.pubkey, program_id=program, mint_authority=_pk(1), supply=123_456,
         decimals=9, is_initialized=True, freeze_authority=_pk(2), extensions={}))
     acct = _put(program, _account_base(_pk(3), _pk(4), 77, _pk(5), 2, 2_039_280, 11, _pk(6)))
-    got = svm.token_account(acct)
+    got = token_account(svm, acct)
     _check_exact(got, TokenAccount(
         address=acct.pubkey, program_id=program, mint=_pk(3), owner=_pk(4), amount=77,
         delegate=_pk(5), state=AccountState.Frozen, is_native=2_039_280,
@@ -494,14 +500,14 @@ def test_reader_base_fields_exact(program):
     assert got.frozen and type(got.state) is AccountState
     # the None side of every optional
     bare = _put(program, _mint_base(None, 0, 0, None))
-    assert svm.token_mint(bare).mint_authority is None
-    assert svm.token_mint(bare).freeze_authority is None
+    assert token_mint(svm, bare).mint_authority is None
+    assert token_mint(svm, bare).freeze_authority is None
     plain = _put(program, _account_base(_pk(3), _pk(4), 0, None, 1, None, 0, None))
-    got = svm.token_account(plain)
+    got = token_account(svm, plain)
     assert (got.delegate, got.is_native, got.close_authority) == (None, None, None)
     assert got.state is AccountState.Initialized
     with pytest.raises(ValueError):   # an account-state byte no enum value names
-        svm.token_account(_put(program, _account_base(_pk(3), _pk(4), 0, None, 3, None, 0,
+        token_account(svm, _put(program, _account_base(_pk(3), _pk(4), 0, None, 3, None, 0,
                                                       None)))
 
 
@@ -517,7 +523,7 @@ def test_reader_extension_fields_exact():
                 (E.TokenMetadata, metadata), (E.Pausable, bytes(_pk(13)) + b"\x01")]
     mint = _put(TOKEN_2022_PROGRAM_ID,
                 _with_tlv(_mint_base(_pk(1), 500, 6, None), 1, mint_tlv))
-    got = svm.token_mint(mint)
+    got = token_mint(svm, mint)
     _check_exact(got, TokenMint(
         address=mint.pubkey, program_id=TOKEN_2022_PROGRAM_ID, mint_authority=_pk(1),
         supply=500, decimals=6, is_initialized=True, freeze_authority=None,
@@ -544,7 +550,7 @@ def test_reader_extension_fields_exact():
                 (E.NonTransferableAccount, b""), (200, b"\xaa\xbb")]   # 200: unknown id
     acct = _put(TOKEN_2022_PROGRAM_ID, _with_tlv(
         _account_base(_pk(3), _pk(4), 8, None, 1, None, 0, None), 2, acct_tlv))
-    got = svm.token_account(acct)
+    got = token_account(svm, acct)
     _check_exact(got, TokenAccount(
         address=acct.pubkey, program_id=TOKEN_2022_PROGRAM_ID, mint=_pk(3), owner=_pk(4),
         amount=8, delegate=None, state=AccountState.Initialized, is_native=None,
@@ -556,7 +562,7 @@ def test_reader_extension_fields_exact():
     padded = _put(TOKEN_2022_PROGRAM_ID, _with_tlv(
         _account_base(_pk(3), _pk(4), 8, None, 1, None, 0, None), 2,
         [(E.ImmutableOwner, b"")]) + bytes(8))
-    assert svm.token_account(padded).extensions == {E.ImmutableOwner: b""}
+    assert token_account(svm, padded).extensions == {E.ImmutableOwner: b""}
 
 
 # --------------------------------------------------------------------------- #
@@ -565,16 +571,16 @@ def test_reader_extension_fields_exact():
 def test_readers_reject_non_token_accounts():
     alice = funded()
     with pytest.raises(ValueError, match="not by SPL Token or Token-2022"):
-        svm.token_account(alice)
+        token_account(svm, alice)
     with pytest.raises(ValueError, match="no account"):
-        svm.token_mint(Account.new())
+        token_mint(svm, Account.new())
     admin = funded()
-    mint = make_mint(svm.token, admin)
+    mint = make_mint(Token, admin)
     with pytest.raises(ValueError, match="not a token account"):
-        svm.token_account(mint)
+        token_account(svm, mint)
     a = open_ata(T22, admin, alice, make_mint(T22, admin))
     with pytest.raises(ValueError, match="not a mint"):
-        svm.token_mint(a)
+        token_mint(svm, a)
 
 
 # --------------------------------------------------------------------------- #
@@ -584,16 +590,16 @@ def test_readers_reject_non_token_accounts():
 def test_deal_token_creates_ata_and_adjusts_supply(tok):
     admin, alice = funded(), Account.new()   # alice has no lamports at all
     mint = make_mint(tok, admin)
-    ata = svm.deal_token(alice, mint, 1_000)
+    ata = deal_token(svm, alice, mint, 1_000)
     assert ata.pubkey == tok.ata_address(alice, mint)
-    acct = svm.token_account(ata)
+    acct = token_account(svm, ata)
     assert (acct.owner, acct.amount) == (alice.pubkey, 1_000)
-    assert svm.token_mint(mint).supply == 1_000
-    assert svm.deal_token(alice, mint, 400) == ata                # exists: rewrite in place
-    assert svm.token_account(ata).amount == 400
-    assert svm.token_mint(mint).supply == 400
-    svm.deal_token(alice, mint, 50, adjust_supply=False)
-    assert svm.token_mint(mint).supply == 400                     # left alone
+    assert token_mint(svm, mint).supply == 1_000
+    assert deal_token(svm, alice, mint, 400) == ata                # exists: rewrite in place
+    assert token_account(svm, ata).amount == 400
+    assert token_mint(svm, mint).supply == 400
+    deal_token(svm, alice, mint, 50, adjust_supply=False)
+    assert token_mint(svm, mint).supply == 400                     # left alone
     assert alice.lamports == 0                                    # alice paid nothing
 
 
@@ -601,32 +607,32 @@ def test_deal_token_keeps_token_2022_extensions():
     admin, alice, bob = funded(), funded(), funded()
     mint = fee_mint(admin, bps=100)
     a = open_ata(T22, admin, alice, mint, 10_000)
-    b = svm.deal_token(bob, mint, 0)                    # missing ATA: real instruction
-    assert {E.ImmutableOwner, E.TransferFeeAmount} <= set(svm.token_account(b).extensions)
+    b = deal_token(svm, bob, mint, 0)                    # missing ATA: real instruction
+    assert {E.ImmutableOwner, E.TransferFeeAmount} <= set(token_account(svm, b).extensions)
     alice.tx(T22.transfer_checked(10_000, DEC, source=a, mint=mint, destination=b,
                                   authority=alice))
-    assert svm.token_account(b).withheld_amount == 100
-    supply = svm.token_mint(mint).supply
+    assert token_account(svm, b).withheld_amount == 100
+    supply = token_mint(svm, mint).supply
 
-    svm.deal_token(bob, mint, 77)
-    acct = svm.token_account(b)
+    deal_token(svm, bob, mint, 77)
+    acct = token_account(svm, b)
     assert acct.amount == 77 and acct.withheld_amount == 100      # extension untouched
-    assert svm.token_mint(mint).supply == supply - 9_900 + 77
+    assert token_mint(svm, mint).supply == supply - 9_900 + 77
     # still a working account
     bob.tx(T22.transfer_checked(77, DEC, source=b, mint=mint, destination=a, authority=bob))
 
 
 def test_deal_token_rejects_native_mint():
     with pytest.raises(NotImplementedError, match="native"):
-        svm.deal_token(Account.new(), NATIVE_MINT, 1)
+        deal_token(svm, Account.new(), NATIVE_MINT, 1)
 
 
 def test_deal_token_does_not_draw_from_random():
     admin = funded()
-    mint = make_mint(svm.token, admin)
+    mint = make_mint(Token, admin)
     owner = Account(Pubkey(77))
     state = random.getstate()
-    svm.deal_token(owner, mint, 5)
+    deal_token(svm, owner, mint, 5)
     assert random.getstate() == state
 
 
@@ -646,39 +652,11 @@ def test_deal_token_on_fork(tmp_path):
 
     seed(mint, lamports=10**7, owner=str(TOKEN_PROGRAM_ID), executable=False, rent_epoch=0,
          data=base64.b64encode(bytes(data)).decode())
-    for absent in (owner, svm.token.ata_address(owner, mint),
+    for absent in (owner, Token.ata_address(owner, mint),
                    Account.named("wake_sol.deal_token.payer").pubkey):
         seed(absent, absent=True)
     forked = LiteSVM()
     forked.fork(cache=str(cache), offline=True)
-    ata = forked.deal_token(owner, mint, 1_234)
-    assert forked.token_account(ata).amount == 1_234
-    assert forked.token_mint(mint).supply == 5_000 + 1_234
-
-
-# --------------------------------------------------------------------------- #
-# Account.named + constants
-# --------------------------------------------------------------------------- #
-def test_account_named_is_stable_and_leaves_random_alone():
-    state = random.getstate()
-    a = Account.named("alice")
-    assert random.getstate() == state
-    assert Account.named("alice").pubkey == a.pubkey
-    assert Account.named("bob").pubkey != a.pubkey
-    assert a.label == "alice" and a.can_sign
-    # derived from the name alone: the same address in every process and run
-    assert str(a.pubkey) == str(Account.named("alice", svm=LiteSVM()).pubkey)
-
-
-def test_account_named_airdrops():
-    whale = Account.named("whale", 5 * 10**9)
-    assert whale.lamports == 5 * 10**9
-    whale.tx(svm.system.transfer(10**6, from_=whale, to=Account.new()))   # can sign
-
-
-def test_constants():
-    assert MEMO_PROGRAM_ID == Pubkey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
-    assert NATIVE_MINT == Pubkey("So11111111111111111111111111111111111111112")
-    assert NATIVE_MINT_2022 == Pubkey("9pan9bMn5HatX4EJdBwg9VgCa7Uz5HL8N1m5D3NdXejP")
-    assert Account(MEMO_PROGRAM_ID).executable                    # preloaded by LiteSVM
-    assert TOKEN_2022_PROGRAM_ID == T22.program_id
+    ata = deal_token(forked, owner, mint, 1_234)
+    assert token_account(forked, ata).amount == 1_234
+    assert token_mint(forked, mint).supply == 5_000 + 1_234
