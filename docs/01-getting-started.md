@@ -73,6 +73,20 @@ sim = alice.simulate(ix)     # same shape, nothing is written
 assert sim.success
 ```
 
+## After you change the program
+
+Tests run the `.so` you built, and generated builders come from the IDL, so after an edit some of these have to be redone. Which ones depends on what changed:
+
+| What changed | Rebuild the `.so` | Rebuild the IDL | `wake-sol gen` | `wake-sol build --cov` |
+|---|---|---|---|---|
+| Code inside functions | yes | no | no | yes, before `--cov` |
+| Instructions, accounts, arguments, errors | yes | yes | yes | yes, before `--cov` |
+
+- **The `.so`**: `anchor build` or `cargo build-sbf`. Tests deploy it with `svm.add_program_from_file(...)`.
+- **The IDL**: `anchor build` writes `target/idl/<name>.json`; `cargo build-sbf` builds only the `.so` and writes **no** IDL. A project that keeps its IDL elsewhere copies it there after the build.
+- **`wake-sol gen`** reads only the IDL — never the `.so` — and writes `pytypes/`. So it is needed only when the program's interface changes, and it is the same for a normal and a coverage build. `wake-sol gen check` compares `pytypes/` with the IDL; it cannot tell that the IDL itself is older than the Rust source, which only rebuilding the IDL fixes. See [§7](07-programs-and-addresses.md#generated-programs-pytypes).
+- **`wake-sol build --cov`** builds the separate coverage build that `wake-sol test --cov` runs. It has to be redone after every change too, or `--cov` would measure old code — and since it would, a `--cov` run refuses a coverage build older than the normal one. See [§15](15-coverage.md#building-the-program-under-test).
+
 ## Where to go next
 
 - Model accounts and read on-chain state → [§2 Accounts](02-accounts.md)

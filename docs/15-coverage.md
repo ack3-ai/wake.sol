@@ -13,27 +13,71 @@ Coverage:
 
 ## Building the program under test
 
-`cargo build-sbf` strips debug information by default, and coverage cannot invent it. Two changes are needed, and both matter.
-
-**1. Emit DWARF.** In the *program's* `Cargo.toml`:
-
-```toml
-[profile.release]
-debug = true
-```
-
-This does not change how the program is deployed: the build still writes an optimized, stripped `target/deploy/<name>.so`, and puts the debug information in `target/sbpf-solana-solana/release/<name>.so` beside it.
-
-**2. Keep the paths.** Build with `--disable-remap-cwd`:
+`cargo build-sbf` strips debug information by default, and coverage cannot invent it. The program needs a build of its own for coverage, and one command makes it:
 
 ```bash
-cargo build-sbf --disable-remap-cwd
+wake-sol build --cov
 ```
 
-Without it the toolchain strips `DW_AT_comp_dir`, and every crate records its sources as a bare relative path. In a minimal program eighteen crates call their source `src/lib.rs` — the program's, `borsh`'s, `sha2`'s — and there is no longer anything in the file that tells them apart. wake.sol falls back to matching by crate name and discards anything that lands past the end of a file, so you get a usable report rather than a wrong one, but attribution is only exact with this flag.
+```
+Building for coverage: SBF v1, opt-level 0, into target/coverage
+   ...
+Coverage build ready (SBF v1, opt-level 0):
+  target/coverage/deploy/native_counter.so
+Under --cov, add_program_from_file("…/deploy/<name>.so") deploys these in place of the normal build.
+```
 
-**3. Turn the optimizer down**, or a good part of the file will simply not be
-in the report:
+It runs `cargo build-sbf --arch v1 --disable-remap-cwd` with debug information on, LTO off and `opt-level = 0`, all given as `CARGO_PROFILE_RELEASE_*` environment variables. The program's `Cargo.toml` is not edited, so this works for a program you cannot or do not want to change (a vendored program, a git submodule), and its normal build in `target/deploy` is left as it is. The build goes to `target/coverage` instead, and under `--cov` the tests run it without any change to them (see *Deploying* below).
+
+| | |
+|---|---|
+| `--manifest-path PATH` | the program's `Cargo.toml` (default: the one in the current folder) |
+| `--arch v0\|v1\|v2\|v3` | SBF version (default `v1`; see below) |
+| `--opt-level 0\|1\|2\|3\|s\|z` | optimization (default `0`) |
+| `--out DIR` | build somewhere else than `<target>/coverage`. Tests then deploy `DIR/deploy/<name>.so` themselves; its debug information is still found |
+| `-- ARGS` | passed to `cargo build-sbf` unchanged |
+
+Projects often need toolchain flags; give them after `--`:
+
+```bash
+wake-sol build --cov --manifest-path programs/vault/Cargo.toml -- --tools-version v1.52 -- --locked
+```
+
+`<target>` is the folder `cargo metadata` reports, so a workspace member builds into the workspace's `target/coverage`, and `CARGO_TARGET_DIR` is honoured.
+
+### What the settings are for
+
+**Debug information** (`debug = true`). The build writes an optimized, stripped `deploy/<name>.so` as always, and puts the DWARF in the unstripped `sbpfv1-solana-solana/release/<name>.so` beside it. That second file is what coverage reads.
+
+**Full source paths** (`--disable-remap-cwd`). Without it the toolchain strips `DW_AT_comp_dir`, and every crate records its sources as a bare relative path. In a minimal program eighteen crates call their source `src/lib.rs` — the program's, `borsh`'s, `sha2`'s — and there is no longer anything in the file that tells them apart. wake.sol falls back to matching by crate name and discards anything that lands past the end of a file, so you get a usable report rather than a wrong one, but attribution is only exact with this flag.
+
+**No optimization** (`opt-level = 0`, `lto = "off"`), or a good part of the file will simply not be in the report. This is the usual answer to "why isn't it highlighting all my lines". At the default optimization the compiler merges and reorders enough that many statements get no line-table row at all — and a line with no row is *absent*, which in an editor looks the same as untested. On the 14-statement `native-counter` fixture, the default build maps **9**; five statements, including `let counter = next_account_info(account_iter)?` and the `if counter.owner != program_id` check, vanish entirely. Unoptimized, all 14 map.
+
+**SBF v1** (`--arch v1`), because unoptimized code does not fit SBF v0's stack frames. SBF v0, the default of `cargo build-sbf`, gives every function a fixed 4 KiB frame, and unoptimized Anchor handlers need more. The toolchain says so, hundreds of times, and then **exits 0** and writes the program anyway:
+
+```
+Error: A function call in method _ZN11async_vault9__private8__global21create_redeem_request17h00894553aba36a1dE
+overwrites values in the frame. Please, decrease stack usage or remove parameters from the call.
+The function call may cause undefined behavior during execution.
+```
+
+From SBF v1 on, frames are sized per function, and the problem goes away. Measured on an Anchor 1.2.2 program with the same fuzz seed:
+
+| Coverage build | Stack-frame errors | Lines mapped | Covered |
+|---|---|---|---|
+| v0, opt-level 1 | 0 | 902 | 623 (69.1%) |
+| v0, opt-level 0 | 466 | — | — |
+| **v1, opt-level 0** | **0** | **1,553** | **1,181 (76.0%)** |
+
+The v1 build also loses the false misses of opt-level 1: handler lines that ran but showed 0 hits. Its feature gate (`enable_sbpf_v1_deployment_and_execution`) is active on mainnet, and so in the SVM wake.sol starts from, so the program loads and runs with no feature changes. Later versions add nothing here — v1 is the first with dynamic frames — and v3 cannot be built by current platform tools.
+
+`wake-sol build --cov` fails on these errors even though cargo does not, names the functions, and removes the deployable `.so`, so a program with undefined behaviour is never run. If a program must be measured as SBF v0, use `--arch v0 --opt-level 1`: it fits the frames and recovers inlined helpers, though it buys back less of the line mapping.
+
+**The cost** is compute units: the same program burns roughly **5× the compute units** unoptimized (measured on SPL Token), and an SBF v1 program differs again from its v0 build. So this is a build for measuring coverage, not for judging CU budgets or for shipping — run your normal suite against the production build and coverage against this one.
+
+### Without `wake-sol build`
+
+The same settings in the program's `Cargo.toml` work too, if you can edit it and want its normal build to carry them:
 
 ```toml
 [profile.release]
@@ -42,21 +86,11 @@ lto = "off"
 opt-level = 0
 ```
 
-This is the change people skip, and it is the usual answer to "why isn't it
-highlighting all my lines". At the default optimization the compiler merges and
-reorders enough that many statements get no line-table row at all — and a line
-with no row is *absent*, which in an editor looks the same as untested. On the
-14-statement `native-counter` fixture, the default build maps **9**; five
-statements, including `let counter = next_account_info(account_iter)?` and the
-`if counter.owner != program_id` check, vanish entirely. Unoptimized, all 14 map.
+```bash
+cargo build-sbf --arch v1 --disable-remap-cwd
+```
 
-The trade is real: the same program burns roughly **5× the compute units**
-unoptimized (measured on SPL Token). So this is a build for measuring coverage,
-not for judging CU budgets or for shipping — run your normal suite against the
-production profile and coverage against this one. If your program is heavy
-enough that `opt-level = 0` breaks the per-instruction CU limit, `opt-level = 1`
-is the fallback: it costs ~1.35× CU and recovers inlined helpers, though it
-buys back little of the line mapping.
+Keep `--arch v1` with `opt-level = 0`, for the reason above. This build lands in `target/deploy` and `target/sbpfv1-solana-solana`, and the tests deploy it as usual.
 
 ## Deploying so coverage can find the symbols
 
@@ -68,16 +102,35 @@ So the two artifacts have separate jobs: deploy the stripped one, resolve agains
 svm.add_program_from_file(PROGRAM_ID, "target/deploy/mine.so")
 ```
 
+Under `--cov` that call does two things:
+
+- **It runs the coverage build** if `wake-sol build --cov` made one: `target/coverage/deploy/mine.so` is deployed in place of `target/deploy/mine.so`, and the summary says so (`ℹ …: ran the coverage build … in place of …`). If `target/deploy/mine.so` is **newer** than the last successful `wake-sol build --cov`, the deploy fails instead: the program changed after the coverage build, and running it would measure old code. Rerun `wake-sol build --cov`, or delete `target/coverage` to measure the normal build. Without `--cov`, the normal build always runs.
+- **It finds the debug information**: the unstripped sibling under `sbpf-solana-solana/` (SBF v0), `sbpfv1-solana-solana/`, `sbpfv2-solana-solana/` or `sbpfv3-solana-solana/`, `release/` or `debug/`. A target folder can hold several of these, some stale, so the one whose `.text` matches the deployed file is used.
+
 Deploying from bytes leaves nothing to search, so register the debug build yourself:
 
 ```python
 from wake_sol import coverage
 
 svm.add_program(PROGRAM_ID, so_bytes)
-coverage.add_debug_elf(PROGRAM_ID, "target/sbpf-solana-solana/release/mine.so")
+coverage.add_debug_elf(PROGRAM_ID, "target/sbpfv1-solana-solana/release/mine.so")
 ```
 
-A sidecar is used only if its `.text` matches the deployed program. A stale one is reported as a mismatch and skipped rather than resolved into confident, wrong line numbers.
+A program can have several debug ELFs registered, explicitly or found on deploy; each build that runs uses the one whose `.text` matches it, explicit ones first. One whose `.text` matches nothing is reported as a mismatch and skipped rather than resolved into confident, wrong line numbers:
+
+```
+⚠ 3Ftw…HBaY: debug ELF target/sbpf-solana-solana/release/mine.so does not match the deployed program target/deploy/mine.so — skipped. ...
+```
+
+### Two builds of one program in one run
+
+Counters are kept per build, not per program id. If one test deploys the normal build and another the coverage build at the same address, each is resolved against its own debug ELF, and the summary names both:
+
+```
+⚠ 3Ftw…HBaY: 2 different builds ran under this program id: target/coverage/deploy/mine.so, target/deploy/mine.so. Each is resolved on its own; lines come only from builds with a matching debug ELF.
+```
+
+A build with no matching debug ELF contributes no lines, and the other build's lines are kept. Lines from two builds that both resolve are added up, as two runs would be. Mixing builds is rarely what you want, though: usually one test deploys from a different path than the rest, and the fix is to deploy the same file everywhere.
 
 ## Running
 
@@ -175,6 +228,8 @@ Error: b.lcov and a.lcov contain different builds of program Token… (69c7826f9
 8883e6404c18…). Their line numbers describe different code and must not be summed.
 ```
 
+When one run resolved lines from two builds of a program (see *Two builds of one program in one run*), its sidecar lists both digests under `builds`, and a merge only accepts reports with the same set.
+
 `--force` downgrades that to a warning. Reports from other tools have no sidecar; they merge with a warning that the check could not be made.
 
 One thing the check cannot catch: `SF:` paths must agree. Shards that check out to different directories produce two half-covered entries per file rather than one merged entry.
@@ -219,6 +274,8 @@ coverage.disable()                # tracing is not free; turn it back off
 `coverage.report()` returns the underlying data — `{"files": {path: {line: hits}}, "programs": [...]}` — where each program entry carries `instructions_covered` / `instructions_total` (useful even with no debug info at all), `has_debug_info` and `text_mismatch`.
 
 ## What the numbers mean
+
+This is **line coverage only**. The LCOV carries `SF`, `DA`, `LF` and `LH` records, and no branch (`BRDA`) or function (`FN`) records. A line such as `require!(amount > 0, ...)` counts as covered as soon as it runs, even if its failing side never did.
 
 A line's count is **how many times that line ran**, matching what LCOV and `genhtml` expect. Getting there is less obvious than it sounds, because a source line compiles to many instructions: charging each instruction reports a one-line `msg!` as having run eleven times for a single transaction, which is the documented behaviour of every other DWARF-based tool in this space.
 

@@ -72,6 +72,8 @@ wake-sol gen check                                       # CI drift gate
 wake-sol gen list                                        # show discovered programs
 ```
 
+`gen` reads only the IDL, never the `.so`, so it needs rerunning only when the program's interface changes; see [§1](01-getting-started.md#after-you-change-the-program) for what to redo after an edit.
+
 **`--target-idl` vs `--idls`.** `--target-idl` (default `target/idl`) is the set of programs you want *builders and decoders generated for* — your own program(s), the audit target. `--idls` (default `idls`) is a **dependency**-IDL root used only to *resolve types* referenced by the targets; nothing is generated for dep-only programs. So point `--target-idl` at what you're testing. `--only <base58>` narrows generation to specific program addresses (repeatable).
 
 The remaining flags (all listed by `wake-sol gen --help`):

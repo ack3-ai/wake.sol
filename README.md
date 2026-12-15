@@ -67,10 +67,11 @@ cd programs/native-counter && cargo build-sbf   # likewise native-adder, native-
 ```
 
 The coverage tests additionally need that build to carry debug information and
-keep its source paths, so build `native-counter` with:
+keep its source paths, plus an SBF v1 coverage build of it, so build
+`native-counter` with:
 
 ```bash
-cd programs/native-counter && cargo build-sbf --disable-remap-cwd
+cd programs/native-counter && cargo build-sbf --disable-remap-cwd && wake-sol build --cov
 ```
 
 `maturin develop --release` builds an optimized extension instead — worth it for
