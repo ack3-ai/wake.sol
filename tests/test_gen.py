@@ -180,19 +180,39 @@ def test_account_encode_decode_discriminator(gen):
 # --------------------------------------------------------------------------- #
 def test_fixed_address_accounts_default(gen):
     # `init` has payer (required), system_program (IDL address) and
-    # token_program (no address -> well-known name fallback).
-    ix = gen.FixtureProgram.init(payer=Pubkey(9))
+    # token_program (no address, and the name alone is ambiguous -> required).
+    with pytest.raises(TypeError, match="token_program"):
+        gen.FixtureProgram.init(payer=Pubkey(9))
+    t22 = Pubkey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
+    ix = gen.FixtureProgram.init(payer=Pubkey(9), token_program=t22)
     pks = [str(a.pubkey) for a in ix.accounts]
     assert pks[0] == str(Pubkey(9))
     assert pks[1] == "11111111111111111111111111111111"              # IDL address
-    assert pks[2] == "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"   # well-known name
-    # defaults are plain overridable kwargs
-    ix2 = gen.FixtureProgram.init(payer=Pubkey(9), token_program=Pubkey(7))
-    assert ix2.accounts[2].pubkey == Pubkey(7)
+    assert ix.accounts[2].pubkey == t22
+    # IDL-address defaults are plain overridable kwargs
+    ix2 = gen.FixtureProgram.init(payer=Pubkey(9), system_program=Pubkey(5),
+                                  token_program=Pubkey(7))
+    assert ix2.accounts[1].pubkey == Pubkey(5) and ix2.accounts[2].pubkey == Pubkey(7)
     # the decoder still labels every slot by role (defaults are build-side only)
     dec = decode_instruction(gen.PROGRAM_ID, ix.data, len(ix.accounts))
     assert dec.name == "init"
     assert dec.account_names == ["payer", "system_program", "token_program"]
+
+
+def test_bare_token_program_warns(tmp_path, capsys):
+    assert _generate(tmp_path / "pytypes") == 0
+    err = capsys.readouterr().err
+    assert "init: account 'token_program' has no IDL address" in err
+    assert "SPL Token or Token-2022" in err
+
+
+def test_wellknown_names():
+    from wake_sol._gen import wellknown
+    assert wellknown.resolve("token_program") is None
+    assert wellknown.ambiguity("tokenProgram")
+    assert wellknown.resolve("token_2022_program") == "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+    assert wellknown.resolve("memo_program") == "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"
+    assert wellknown.ambiguity("system_program") is None
 
 
 def test_account_slot_accepts_metalike_forms(gen):

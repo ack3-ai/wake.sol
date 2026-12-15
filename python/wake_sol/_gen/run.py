@@ -8,12 +8,13 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 
 from . import GENERATOR_VERSION, SCHEMA_VERSION
 from .._codec import GenError
-from .emit import emit_module
+from .emit import GenWarning, emit_module
 from .idl import load_idl
 
 # Reasons attached to whole-program refusal stubs.
@@ -182,7 +183,14 @@ def _build_files(programs, modules, strict, verbose):
         module_order.append(module)
         try:
             prov, prov_ts = _provenance(idl, module, path, source, generated_at)
-            content = emit_module(idl, prov)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", GenWarning)
+                content = emit_module(idl, prov)
+            for w in caught:
+                if issubclass(w.category, GenWarning):
+                    _warn(str(w.message))
+                else:
+                    warnings.warn_explicit(w.message, w.category, w.filename, w.lineno)
             _log(verbose, f"emitted {module}.py for {addr}")
         except GenError as exc:
             if strict:

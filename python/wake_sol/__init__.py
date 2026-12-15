@@ -43,6 +43,8 @@ from . import _units as _units  # noqa: F401
 from ._units import LAMPORTS_PER_SOL, sol
 from . import _labels as _labels  # noqa: F401  (label store; Account.label delegates here)
 from . import _programs as _programs  # noqa: F401  (registers built-in decoders)
+from ._programs.system import System
+from ._programs.token import AccountState, AuthorityType, Token
 from . import ed25519 as ed25519  # noqa: F401  (precompile module; registers decoder)
 from . import secp256k1 as secp256k1  # noqa: F401  (precompile module; registers decoder)
 from . import secp256r1 as secp256r1  # noqa: F401  (precompile module; registers decoder)
@@ -64,6 +66,11 @@ from ._errors import (
     register_errors,
 )
 
+#: Any error from classic SPL Token, as generated programs alias theirs
+#: (``MyProgramError = MyProgram.Error``). ``TokenError`` also matches Token-2022's
+#: (from the wake-sol-spl extension).
+SplTokenError = Token.Error
+
 #: The process-global SVM, created once in Rust. This is the implicit target
 #: for ``Account(...)`` when no ``svm=`` is passed. Make separate chains with
 #: ``LiteSVM()``.
@@ -78,6 +85,10 @@ random = _random.Random()
 __all__ = [
     "Account",
     "AccountMeta",
+    "AccountState",
+    "AuthorityType",
+    "System",
+    "Token",
     "AnchorError",
     "CallTrace",
     "Clock",
@@ -106,6 +117,7 @@ __all__ = [
     "Rent",
     "ReturnDataError",
     "SolanaError",
+    "SplTokenError",
     "SystemProgramError",
     "TokenError",
     "TracedInstruction",

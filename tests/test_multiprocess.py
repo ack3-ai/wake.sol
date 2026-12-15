@@ -120,6 +120,33 @@ def test_pinned_seed_is_used(tmp_path):
     assert seeds[1] != pinned, out
 
 
+def test_single_process_seed_is_forwarded(tmp_path):
+    # Without -P, the CLI's own --seed/-S option used to swallow the seed, and
+    # pytest picked a random base seed. It must reach pytest's --seed instead,
+    # so the run (and its random draws) repeats.
+    _write(tmp_path, "test_seed.py",
+           "import wake_sol\n\n\ndef test_a():\n"
+           "    print('draw', wake_sol.random.getrandbits(64))\n")
+    pinned = "5ad0ea4bdcecd812"
+    draws = set()
+    for flag in ("--seed", "-S", "--seed", "-S"):
+        r = _run(tmp_path, flag, pinned, "-s", "test_seed.py")
+        out = r.stdout + r.stderr
+        assert r.returncode == 0, out
+        assert f"Base seed: {pinned}" in r.stdout, out
+        draws.update(re.findall(r"draw (\d+)", r.stdout))
+    assert len(draws) == 1, draws
+
+
+def test_single_process_rejects_several_seeds(tmp_path):
+    _write(tmp_path, "test_ok.py", "def test_a():\n    assert True\n")
+    r = _run(tmp_path, "--seed", "01", "-S", "02", "test_ok.py")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "more than one seed needs -P" in r.stderr
+    r = _run(tmp_path, "--seed", "not-hex", "test_ok.py")
+    assert r.returncode == 2 and "is not hex" in r.stderr, r.stdout + r.stderr
+
+
 def test_uniform_shards_do_not_duplicate(tmp_path):
     _write(
         tmp_path, "test_ok.py",

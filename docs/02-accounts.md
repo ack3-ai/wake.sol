@@ -5,7 +5,7 @@
 `Account` is a **handle to the account at an address** in an SVM — the lens through which you read that account's state and, when it holds a keypair, act as fee payer / signer. Two things the name elides:
 
 - **It need not exist on-chain.** Every address has an account *slot*; "doesn't exist" just means empty / not-yet-created. Check `exists`; `lamports` reads 0 for such a slot, while `data` / `owner` / `executable` / `rent_epoch` raise until the account is funded.
-- **It may or may not hold a private key.** It can sign only when created with a keypair (`Account.new()` / `Account.from_secret()`); a bare-address view or a PDA is read/inspect-only (`can_sign == False`).
+- **It may or may not hold a private key.** It can sign only when created with a keypair (`Account.new()` / `Account.named()` / `Account.from_secret()`); a bare-address view or a PDA is read/inspect-only (`can_sign == False`).
 
 ## Creating / viewing / deriving
 
@@ -13,6 +13,7 @@
 from wake_sol import Account, Pubkey, svm
 
 a = Account.new()                       # fresh keypair → can sign
+n = Account.named("alice", sol(1))      # keypair derived from the name → can sign
 b = Account.from_secret(secret_bytes)   # known 64-byte secret → can sign
 v = Account(some_pubkey)                # bare-address view → cannot sign
 pda, bump = Account.find_program_address([b"seed", a], program_id)
@@ -21,6 +22,8 @@ pda2 = Account.create_program_address([b"seed", a, bytes([bump])], program_id)
 ```
 
 A **seed** is raw bytes (`bytes` / `bytearray` / `memoryview`), or a `Pubkey` / `Account` contributing its 32 address bytes — so `a`, `a.pubkey` and `a.pubkey.to_bytes()` are interchangeable in that list. Unlike everywhere else an address is accepted, `str` and `int` are **refused** here: as a seed, `"vault"` means the UTF-8 literal rather than base58, and a small `int` means an index or bump rather than a 32-byte address, so guessing would quietly derive a *different, perfectly valid* PDA instead of raising. Spell it out — `b"vault"` for a literal, `Pubkey(x)` for an address.
+
+`Account.new()` draws its keypair from `wake_sol.random`, so it is reproducible from the seed but changes when the seed does. `Account.named(name, lamports=0)` instead derives the keypair from `name` alone, without touching `wake_sol.random`: the same name gives the same address in every run, every process and every SVM. Use it for accounts a [fork cache](13-forking.md) must already contain, or any address a test needs to be stable. It also sets `label = name`, and airdrops `lamports` if they are non-zero.
 
 All of these bind to the global `svm` unless you pass `svm=other` (see [§5](05-svm-and-sysvars.md)). Keypairs created via `Account.new()`/`from_secret()` are remembered process-wide, so the harness can sign for them automatically later (see [§3](03-transactions.md)).
 
@@ -85,6 +88,17 @@ svm.set_account(pda, lamports=svm.minimum_balance_for_rent_exemption(len(data)),
 ```
 
 Make an account rent-exempt with `svm.minimum_balance_for_rent_exemption(space)` (see [§5](05-svm-and-sysvars.md)).
+
+## Token balances and state
+
+Typed readers for mints and token accounts (`token_account(svm, ata).amount`, `token_mint(svm, mint).supply`, Token-2022 extensions included) and the `deal_token` cheatcode, which sets a token balance, come with the [wake-sol-spl extension](../extensions/spl/README.md#token-balances-and-state):
+
+```python
+from wake_sol_spl import deal_token, token_account
+
+ata = deal_token(svm, alice, mint, 1_000 * 10**6)
+assert token_account(svm, ata).amount == 1_000 * 10**6
+```
 
 ## Labels
 

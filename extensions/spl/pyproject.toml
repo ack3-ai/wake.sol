@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wake-sol-spl"
+version = "0.1.0"
+description = "Token-2022 builders and errors, typed token-state readers and deal_token for wake.sol"
+readme = "README.md"
+license = "ISC"
+requires-python = ">=3.10"
+authors = [{ name = "Ack3" }]
+keywords = ["solana", "spl-token", "token-2022", "testing", "fuzzing", "wake.sol"]
+# Public wake_sol / wake_sol.ext API only. Pinned to one minor version while the
+# extension API is unstable.
+dependencies = ["wake.sol>=0.1,<0.2"]
+
+[project.urls]
+Repository = "https://github.com/ack3-ai/wake.sol"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wake_sol_spl"]
+
+# Resolve wake.sol to this repository's root while the extension lives here.
+# Delete this table if the extension moves to its own repository.
+[tool.uv.sources]
+"wake.sol" = { workspace = true }

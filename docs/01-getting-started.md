@@ -82,3 +82,4 @@ assert sim.success
 - Read return values and events → [§10 Return values & events](10-return-values-and-events.md)
 - Handle typed failures (`must_fail`, …) → [§11 Errors](11-errors.md)
 - Audit against real mainnet state → [§13 Mainnet forking](13-forking.md)
+- Token-2022, token balances and `deal_token` → [Extensions](16-extensions.md)

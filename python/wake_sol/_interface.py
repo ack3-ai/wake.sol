@@ -77,6 +77,13 @@ class ProgramInterface:
         )
         return self
 
+    def include(self, other: "ProgramInterface") -> "ProgramInterface":
+        """Add every instruction and event of ``other`` (e.g. an extension set on
+        top of a shared base set); returns self."""
+        self._defs.extend(other._defs)
+        self._events.update(other._events)
+        return self
+
     def _match(self, data: bytes) -> Optional[InstructionDef]:
         """The instruction whose discriminator is the longest prefix of `data`."""
         best: Optional[InstructionDef] = None

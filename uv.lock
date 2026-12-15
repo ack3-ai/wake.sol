@@ -1,9 +1,15 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.11'",
     "python_full_version < '3.11'",
+]
+
+[manifest]
+members = [
+    "wake-sol",
+    "wake-sol-spl",
 ]
 
 [[package]]
@@ -461,6 +467,17 @@ requires-dist = [
     { name = "rich", specifier = ">=13.0" },
     { name = "tblib", specifier = ">=3.0" },
 ]
+
+[[package]]
+name = "wake-sol-spl"
+version = "0.1.0"
+source = { editable = "extensions/spl" }
+dependencies = [
+    { name = "wake-sol" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "wake-sol", editable = "." }]
 
 [[package]]
 name = "wcwidth"

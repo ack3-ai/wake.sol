@@ -87,7 +87,7 @@ svm.send_transaction(tx_bytes); svm.simulate_transaction(tx_bytes)
 svm.reset()                                         # wipe all accounts back to genesis
 ```
 
-Built-in program builders live here too: `svm.system` and `svm.token` (see [§7](07-programs-and-addresses.md)).
+Built-in program builders live here too: `svm.system` and `svm.token` (see [Programs & addresses](07-programs-and-addresses.md)). Token-2022, the token-state readers and `deal_token` come with the [wake-sol-spl extension](16-extensions.md).
 
 The SVM also hosts two larger features with their own pages: **Address Lookup Tables** (`svm.create_lookup_table`, `svm.address_lookup_table`) → [§12](12-lookup-tables.md), and **mainnet forking** (`svm.fork`, `svm.fork_programs`, …) → [§13](13-forking.md).
 

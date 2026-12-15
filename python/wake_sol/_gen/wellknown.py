@@ -15,11 +15,12 @@ the guard-rails below:
     plausible-but-wrong *decode* (the failure mode the invariant guards against).
   * **Always overridable.** Pass the account explicitly and the default is
     ignored — exactly like any Python default.
-  * **Name->program is not 1:1.** ``token_program`` may mean SPL Token *or*
-    Token-2022 depending on the program; we map the common case (SPL Token).
-    Programs that differ should — and modern Anchor IDLs do — declare the
-    ``address`` explicitly, which overrides this map. When in doubt, a program
-    simply omits the well-known name and the caller passes the account.
+  * **Only unambiguous names.** A bare ``token_program`` may mean SPL Token *or*
+    Token-2022: Anchor's ``Program<Token2022>`` and ``Interface<TokenInterface>``
+    both use that name, and an IDL without an ``address`` cannot tell them
+    apart. So it is listed in :data:`AMBIGUOUS` instead — the builder argument
+    stays required and the generator warns — rather than guessing SPL Token.
+    The explicit names (``token_2022_program``, …) are unambiguous.
 
 If this heuristic ever proves too loose, the escape hatches are to gate it
 behind a ``gen`` flag (e.g. ``--no-infer-accounts``) or to move the table out
@@ -32,8 +33,8 @@ from __future__ import annotations
 from .._addresses import (
     ASSOCIATED_TOKEN_PROGRAM_ID, CLOCK_SYSVAR, EPOCH_SCHEDULE_SYSVAR,
     INSTRUCTIONS_SYSVAR, RECENT_BLOCKHASHES_SYSVAR, RENT_SYSVAR, REWARDS_SYSVAR,
-    SLOT_HASHES_SYSVAR, STAKE_HISTORY_SYSVAR, SYSTEM_PROGRAM_ID,
-    TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID,
+    MEMO_PROGRAM_ID, SLOT_HASHES_SYSVAR, STAKE_HISTORY_SYSVAR, SYSTEM_PROGRAM_ID,
+    TOKEN_2022_PROGRAM_ID,
 )
 
 #: normalized account name -> canonical base58 address. Addresses come from the
@@ -41,10 +42,10 @@ from .._addresses import (
 #: name aliases (e.g. both spellings of token-2022) the IDL might use.
 NAME_TO_ADDRESS = {
     "systemprogram": str(SYSTEM_PROGRAM_ID),
-    "tokenprogram": str(TOKEN_PROGRAM_ID),
     "tokenprogram2022": str(TOKEN_2022_PROGRAM_ID),
     "token2022program": str(TOKEN_2022_PROGRAM_ID),
     "associatedtokenprogram": str(ASSOCIATED_TOKEN_PROGRAM_ID),
+    "memoprogram": str(MEMO_PROGRAM_ID),
     "rent": str(RENT_SYSVAR),
     "clock": str(CLOCK_SYSVAR),
     "instructions": str(INSTRUCTIONS_SYSVAR),
@@ -53,6 +54,15 @@ NAME_TO_ADDRESS = {
     "stakehistory": str(STAKE_HISTORY_SYSVAR),
     "epochschedule": str(EPOCH_SCHEDULE_SYSVAR),
     "rewards": str(REWARDS_SYSVAR),
+}
+
+
+#: normalized account names that are deliberately *not* defaulted, with why.
+#: The generator leaves such an account a required argument and warns.
+AMBIGUOUS = {
+    "tokenprogram": "SPL Token or Token-2022 (Anchor's `Program<Token2022>` and "
+                    "`Interface<TokenInterface>` use this name too); pass "
+                    "token_program= explicitly",
 }
 
 
@@ -65,3 +75,8 @@ def resolve(name: str):
     Heuristic — see the module docstring. Caller must prefer an IDL-declared
     ``address`` over this."""
     return NAME_TO_ADDRESS.get(_norm(name))
+
+
+def ambiguity(name: str):
+    """Why a well-known-looking account *name* gets no default, else ``None``."""
+    return AMBIGUOUS.get(_norm(name))

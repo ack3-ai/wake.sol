@@ -53,3 +53,7 @@ wake_sol = "wake_sol._pytest_plugin"
 features = ["pyo3/extension-module"]
 python-source = "python"
 module-name = "wake_sol._native"
+
+# Extensions live in extensions/<name>, each its own package (docs/16-extensions.md).
+[tool.uv.workspace]
+members = ["extensions/*"]

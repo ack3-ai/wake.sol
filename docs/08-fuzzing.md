@@ -138,7 +138,7 @@ Call it from inside an ordinary pytest test, so the plugin's per-test reset, see
 
 ## Randomness & reproducibility
 
-There is one RNG: `wake_sol.random` (a `random.Random`). Flow selection, your in-flow draws, and even `Account.new()`'s keypair generation all pull from it. The pytest plugin reseeds it before every test as `sha256(base_seed + nodeid)`, so a single test reproduces regardless of run order or selection.
+There is one RNG: `wake_sol.random` (a `random.Random`). Flow selection, your in-flow draws, and even `Account.new()`'s keypair generation all pull from it. (`Account.named(name)` is the exception: its keypair comes from the name, so it never draws from the RNG.) The pytest plugin reseeds it before every test as `sha256(base_seed + nodeid)`, so a single test reproduces regardless of run order or selection.
 
 ```python
 import wake_sol as sf

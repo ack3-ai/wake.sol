@@ -89,7 +89,7 @@ long fuzzing campaigns. To get a wheel rather than an editable install,
 - **Decoded call traces.** The instruction tree with per-node programs, logs,
   compute units, return values, and events.
 - **Errors as types.** A failed transaction *raises*, resolved to a specific
-  class (`TokenError.InsufficientFunds`, `MyProgram.TooSmall`), with
+  class (`Token.InsufficientFunds`, `MyProgram.TooSmall`), with
   `must_fail` / `may_fail` for assertions.
 - **Stateful fuzzing.** `FuzzTest` with `@flow` / `@invariant`, weighted
   randomized sequences, per-flow coverage stats, and full reproduction from a
@@ -106,6 +106,10 @@ long fuzzing campaigns. To get a wheel rather than an editable install,
 - **Cheatcodes.** Write account state and balances directly, warp the clock,
   set sysvars and rent, create lookup tables, and sign for
   ed25519/secp256k1/secp256r1 precompiles.
+- **Extensions.** More programs and helpers as separate packages, each with
+  an Agent Skill for coding agents: [wake-sol-spl](extensions/spl/README.md)
+  adds Token-2022, typed token-state readers and `deal_token`. See
+  [Extensions](docs/16-extensions.md).
 
 ## Documentation
 

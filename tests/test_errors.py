@@ -20,6 +20,7 @@ from wake_sol import (
     ProgramError,
     SolanaError,
     SystemProgramError,
+    Token,
     TokenError,
     TransactionFailed,
     UnknownError,
@@ -28,7 +29,7 @@ from wake_sol import (
     svm,
 )
 from wake_sol import _errors as E
-from wake_sol._addresses import SYSTEM_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID
+from wake_sol._addresses import SYSTEM_PROGRAM_ID, TOKEN_PROGRAM_ID
 from wake_sol._gen import run_gen
 from wake_sol import Pubkey
 
@@ -78,18 +79,78 @@ def test_builtin_error_resolves_program_scoped():
     assert sys_err.msg  # carries the on-chain message
 
     tok_err = E.build(code=0, program_id=_TOKEN)
-    assert isinstance(tok_err, TokenError.NotRentExempt)
+    assert isinstance(tok_err, Token.NotRentExempt)
     assert not isinstance(tok_err, SystemProgramError)   # code 0, but a different program
 
     # System's Custom(1) is ResultWithNegativeLamports, not Token's InsufficientFunds.
     assert isinstance(E.build(code=1, program_id=_SYSTEM),
                       SystemProgramError.ResultWithNegativeLamports)
-    assert isinstance(E.build(code=1, program_id=_TOKEN), TokenError.InsufficientFunds)
+    assert isinstance(E.build(code=1, program_id=_TOKEN), Token.InsufficientFunds)
 
 
-def test_token_2022_shares_token_catalog():
-    e = E.build(code=17, program_id=str(TOKEN_2022_PROGRAM_ID))
-    assert isinstance(e, TokenError.AccountFrozen)
+def test_token_error_classes_are_scoped_to_classic_token():
+    import wake_sol
+    assert issubclass(Token.Error, TokenError)
+    assert not hasattr(Token, "MintPaused")          # classic stops at code 19
+    assert not hasattr(TokenError, "InsufficientFunds")   # no flat leaves
+    for name in ("InsufficientFunds", "AccountFrozen", "InvalidState"):
+        assert getattr(Token, name).__qualname__ == f"Token.{name}"
+    assert wake_sol.SplTokenError is Token.Error
+    assert svm.token.InsufficientFunds is Token.InsufficientFunds   # svm.token is the class
+    assert not hasattr(wake_sol, "Token2022")        # Token-2022 is the wake-sol-spl extension
+
+
+def test_classic_token_code_past_19_is_bare():
+    # Classic Token never raises a code past 19: it stays bare, not misread.
+    e = E.build(code=67, program_id=_TOKEN)
+    assert isinstance(e, UnknownError) and e.code == 67 and e.hint is None
+
+
+def test_classic_token_catalog_matches_upstream_numbering():
+    from wake_sol._errors_catalog.token import BY_CODE as CLASSIC
+    assert sorted(CLASSIC) == list(range(20))
+    assert CLASSIC[13] is Token.InvalidState   # token-2022 program@v10.0.0 error.rs
+
+
+def test_token_2022_errors_without_the_extension_are_unknown_with_a_hint():
+    # Run in a fresh interpreter: other tests in this session may have imported
+    # wake_sol_spl, which registers Token-2022's catalog for the whole process.
+    code = """
+import sys
+from wake_sol import Token, UnknownError
+from wake_sol import _errors as E
+from wake_sol._addresses import TOKEN_2022_PROGRAM_ID
+assert "wake_sol_spl" not in sys.modules
+e = E.build(code=1, program_id=str(TOKEN_2022_PROGRAM_ID))
+assert type(e) is UnknownError and e.code == 1, e
+assert not isinstance(e, Token.InsufficientFunds)   # never a classic Token class
+assert "import wake_sol_spl" in str(e), str(e)
+"""
+    import subprocess
+    res = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+
+
+def test_register_errors_without_fallback_is_exclusive():
+    # fallback=False: the program's table is its only one. A code it lacks is
+    # UnknownError, not Anchor's 2001 (ConstraintHasOne) and not an unscoped entry.
+    program = str(Pubkey(bytes([0xE7] * 32)))
+
+    class Base(ProgramError):
+        pass
+
+    class Zero(Base):
+        code = 0
+
+    E.register_errors(Base, program, fallback=False)
+    try:
+        assert type(E.build(code=0, program_id=program)) is Zero
+        e = E.build(code=2001, program_id=program)
+        assert type(e) is UnknownError and e.code == 2001
+    finally:
+        E._BUILTIN_BY_PROGRAM.pop(program, None)
+    with pytest.raises(ValueError, match="needs a program_id"):
+        E.register_errors(Base, fallback=False)
 
 
 def test_builtin_code_not_mislabeled_as_anchor():

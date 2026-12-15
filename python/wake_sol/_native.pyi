@@ -545,10 +545,10 @@ class LiteSVM:
     @property
     def token(self) -> type[Token]:
         """The built-in SPL Token builder — the *class* from
-        `wake_sol._programs.token`, not an instance (see `system`). It targets
-        classic Token; Token-2022 shares the same base instruction set for
-        *decoding* (both program ids register it), but this builder's
-        `program_id` is classic Token."""
+        `wake_sol._programs.token`, not an instance (see `system`). Its
+        `program_id` is classic Token. For Token-2022 use `Token2022` from the
+        `wake-sol-spl` extension, which has the same base builders plus the
+        extension ones."""
         ...
 
     @property
@@ -846,6 +846,14 @@ class Account:
         The keypair is derived from the harness's global RNG
         (`wake_sol.random`), not OS entropy, so it is reproducible from the
         base `--seed`."""
+        ...
+
+    @staticmethod
+    def named(name: str, lamports: int = 0, svm: LiteSVM | None = ...) -> Account:
+        """An account whose keypair is derived from `name`, so its address is
+        the same on every run (a recorded fork cache already contains it).
+        Does not draw from `wake_sol.random`. Labels the account `name`; a
+        non-zero `lamports` is airdropped."""
         ...
 
     @staticmethod

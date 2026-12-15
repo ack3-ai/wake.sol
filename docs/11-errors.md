@@ -37,7 +37,9 @@ TransactionFailed
 ├── SolanaError          native runtime errors (InvalidAccountData, InsufficientFundsForRent, …)
 ├── ProgramError         a program's own Custom(code) error
 │   ├── SystemProgramError    (code 0 = AccountAlreadyInUse, 1 = ResultWithNegativeLamports, …)
-│   ├── TokenError            (shared by Token + Token-2022)
+│   ├── TokenError            either token program (see below)
+│   │   ├── Token.Error       classic SPL Token: Token.InsufficientFunds, …
+│   │   └── Token2022.Error   Token-2022, from the wake-sol-spl extension
 │   └── <YourProgramError>    generated / registered program errors
 ├── AnchorError          the Anchor framework range (2000–2999, 3000–…)
 └── UnknownError         a code matched by nobody — surfaced bare, never invented
@@ -61,10 +63,29 @@ The same `Custom(code)` means different things in different programs, so resolut
 ```python
 # code 0, but a different named error depending on which program failed:
 #   System  -> SystemProgramError.AccountAlreadyInUse
-#   Token   -> TokenError.NotRentExempt
+#   Token   -> Token.NotRentExempt
 ```
 
-A code no catalog claims (and that isn't in the Anchor range) resolves to `UnknownError` with the raw `.code` — the harness refuses to guess.
+A code no catalog claims (and that isn't in the Anchor range) resolves to `UnknownError` with the raw `.code` — the harness refuses to guess. When an extension provides the names, `UnknownError.hint` says which one (for Token-2022: `import wake_sol_spl`).
+
+### Token and Token-2022 errors
+
+Classic SPL Token's errors sit on its builder class, the same way a generated program's do (`MyProgram.TooSmall`, `MyProgram.Error`):
+
+```python
+from wake_sol import Token, TokenError
+
+with must_fail(Token.InsufficientFunds):   # classic SPL Token
+    alice.tx(svm.token.transfer_checked(...))
+with must_fail(Token.Error):               # any classic SPL Token error
+    ...
+with must_fail(TokenError):                # any error from either token program
+    ...
+```
+
+`svm.token` is this class, so `svm.token.InsufficientFunds` is the same class, and `SplTokenError` is an exported alias of `Token.Error`. `Token` carries codes 0–19; classic SPL Token never raises a code past 19, so a code of 20 or more from it stays `UnknownError`.
+
+Token-2022's errors (`Token2022.InsufficientFunds`, `Token2022.MintPaused`, …, codes 0–68) come with the [wake-sol-spl extension](../extensions/spl/README.md#token-2022-errors). Until it is imported, every Token-2022 error is `UnknownError` with a hint to import it, never a classic `Token.<Name>` class: the two programs' classes are distinct even for the shared codes 0–19, so a test matches the same way whether or not the extension is loaded.
 
 ## `must_fail` / `may_fail`
 
@@ -87,7 +108,7 @@ The matcher argument is flexible:
 
 | You pass | Matches |
 |---|---|
-| an exception **type** (`TokenError.InsufficientFunds`, `ProgramError`, `TransactionFailed`) | that type or any subclass |
+| an exception **type** (`Token.InsufficientFunds`, `ProgramError`, `TransactionFailed`) | that type or any subclass |
 | a bare **int** (`must_fail(1)`) | any failure whose `.code` equals it (program-agnostic) |
 | **nothing** (`must_fail()`) | any transaction failure |
 
