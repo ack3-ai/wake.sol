@@ -2,7 +2,7 @@
 
 # 10 · Return values & events
 
-Beyond logs and the call trace ([§4](04-call-traces.md)), a transaction carries two kinds of *typed* program output: a **return value** (the program's `set_return_data`) and **events** (`emit!` / `emit_cpi!`). Both are decoded for you against the registered program interfaces ([§7](07-programs-and-addresses.md)) and hang off the `TransactionResult`.
+Beyond logs and the call trace ([Call traces](04-call-traces.md)), a transaction carries two kinds of *typed* program output: a **return value** (the program's `set_return_data`) and **events** (`emit!` / `emit_cpi!`). Both are decoded for you against the registered program interfaces ([Programs & addresses](07-programs-and-addresses.md)) and hang off the `TransactionResult`.
 
 ## Return values
 
@@ -79,7 +79,7 @@ An event whose program/discriminator isn't in a generated interface decodes to `
 
 ### Per-node events
 
-The tx-wide `res.events` is a flattening of what each frame emitted. On a `TracedInstruction` node ([§4](04-call-traces.md)) the same data is available per-frame:
+The tx-wide `res.events` is a flattening of what each frame emitted. On a `TracedInstruction` node ([Call traces](04-call-traces.md)) the same data is available per-frame:
 
 ```python
 root = res.call_trace[0]

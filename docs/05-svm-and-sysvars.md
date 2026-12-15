@@ -18,24 +18,41 @@ svm.blockhash_check = False     # skip recent-blockhash check
 svm.transaction_history = False # allow duplicate (byte-identical) transactions
 ```
 
-Handy for fuzzing (e.g. submitting txs with deliberately wrong signers). Each is also a constructor keyword (`LiteSVM(sigverify=False, …)`), toggles in place preserving account state, and — under pytest — resets to its default (`True` for all three) before each test.
+Each is also a constructor keyword (`LiteSVM(sigverify=False, …)`) and toggles in place, preserving account state. A `LiteSVM` starts with all three on. Under pytest the plugin resets the global `svm` before each test to `sigverify=False`, `blockhash_check=True` and `transaction_history=True`, whatever the previous test set; `svm.reset()` keeps the current values.
+
+### Signature verification
+
+Under pytest, signature verification is **off by default**, in unit tests and fuzz tests alike. This matches Solidity test tools, where a test acts as any address without signing, and Solana fuzzers such as Mollusk and Trident. It is the biggest speed setting: verifying signatures costs about 35 µs per transaction, often more than the program's own execution ([Coverage](15-coverage.md)), and with `transaction_history` also off (as inside `FuzzTest.run`), `tx` skips ed25519 signing entirely.
+
+The program's own signer checks still run: they read the instruction's signer flags, not the signatures. What changes is `tx`: it no longer refuses a required signer whose key the harness doesn't hold, and fills in a placeholder signature instead ([Transactions](03-transactions.md)). So a test or flow that marks the wrong account as signer sends a transaction no real cluster would accept, and can report a false finding or prove an attack that needs a key the attacker doesn't have.
+
+It also turns off replay rejection. litesvm checks for duplicate transactions only while `sigverify` is on, so with it off a byte-identical transaction runs again even with `transaction_history` on ([Transaction history](#transaction-history--duplicate-transactions) below).
+
+Turn real signing on where that matters, such as a proof of concept that must show the attack is possible with the attacker's own keys, or a test that relies on duplicates being rejected:
+
+```python
+svm.sigverify = True          # in a test body; in a fuzz test, in pre_sequence
+```
+
+The plugin turns it off again before the next test. A `LiteSVM()` you construct yourself starts with it on.
 
 ### Transaction history & duplicate transactions
 
-`transaction_history` controls litesvm's per-**signature** deduplication. A transaction's signature is fixed by its message (instructions + accounts + recent blockhash) and signers, so two *byte-identical* transactions have the *same* signature. With history on, the second is rejected as `AlreadyProcessed`; with it off, it runs again.
+`transaction_history` controls litesvm's per-**signature** deduplication. A transaction's signature is fixed by its message (instructions + accounts + recent blockhash) and signers, so two *byte-identical* transactions have the *same* signature. With history on, the second is rejected as `AlreadyProcessed`; with it off, it runs again. litesvm only checks while `sigverify` is on, so a duplicate-rejection test under pytest also sets `svm.sigverify = True`.
 
 **The default differs by context — this is deliberate, and the subtle part:**
 
 | Context | `transaction_history` | Behavior |
 | --- | --- | --- |
-| `LiteSVM()` / the global `svm` | **`True`** (default) | a repeated identical tx → `AlreadyProcessed` |
+| `LiteSVM()` outside pytest | **`True`** (default) | a repeated identical tx → `AlreadyProcessed` |
+| a pytest test (the global `svm`) | **`True`**, but `sigverify` is off | repeated identical txs execute again, until you set `svm.sigverify = True` |
 | inside `FuzzTest.run(...)` | **`False`** (default) | repeated identical txs just execute again |
 
 Why the flip: a fuzz flow routinely re-sends the same instruction. On a real cluster you'd resubmit under a fresh recent blockhash (so a new signature); litesvm has no moving blockhash, so identical txs would otherwise collide. `run()` turns history off so a fuzzer can re-issue the same action freely. Override it per run with `MyFuzz.run(..., transaction_history=True)`, or set `svm.transaction_history` directly. The pytest plugin restores `True` before every test, so a fuzz run never leaks the setting into the next test.
 
 Two things to know when it's off:
 
-- A byte-identical transaction can apply **twice** — impossible on a real cluster, where a signature lands exactly once. That matches a fuzzer's intent (each flow = one real action), but **re-enable it (`transaction_history=True`) if you're specifically auditing replay / idempotency.**
+- A byte-identical transaction can apply **twice** — impossible on a real cluster, where a signature lands exactly once. That matches a fuzzer's intent (each flow = one real action), but **if you're specifically auditing replay / idempotency, re-enable it (`transaction_history=True`) and set `svm.sigverify = True` in `pre_sequence`.**
 - litesvm keeps no per-signature history while it's off, so the dedup above is the only thing that changes (the harness exposes no transaction-lookup API either way). The `TransactionResult` returned by `tx()` / `simulate()` is unaffected.
 
 If you want per-signature uniqueness *without* the dedup papercut, keep history on and rotate the blockhash yourself with `svm.expire_blockhash()` before each send — the faithful analogue of resubmitting on-chain.
@@ -87,9 +104,9 @@ svm.send_transaction(tx_bytes); svm.simulate_transaction(tx_bytes)
 svm.reset()                                         # wipe all accounts back to genesis
 ```
 
-Built-in program builders live here too: `svm.system` and `svm.token` (see [§7](07-programs-and-addresses.md)).
+Built-in program builders live here too: `svm.system` and `svm.token` (see [Programs & addresses](07-programs-and-addresses.md)).
 
-The SVM also hosts two larger features with their own pages: **Address Lookup Tables** (`svm.create_lookup_table`, `svm.address_lookup_table`) → [§12](12-lookup-tables.md), and **mainnet forking** (`svm.fork`, `svm.fork_programs`, …) → [§13](13-forking.md).
+The SVM also hosts two larger features with their own pages: **Address Lookup Tables** (`svm.create_lookup_table`, `svm.address_lookup_table`) → [Lookup tables](12-lookup-tables.md), and **mainnet forking** (`svm.fork`, `svm.fork_programs`, …) → [Mainnet forking](13-forking.md).
 
 ## Computing rent
 

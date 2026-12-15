@@ -554,7 +554,13 @@ class LiteSVM:
     @property
     def sigverify(self) -> bool:
         """Whether signature verification is enforced. Setting it toggles in
-        place, preserving account state."""
+        place, preserving account state.
+
+        Turning it off also turns off duplicate rejection: litesvm checks for a
+        repeated transaction signature (`AlreadyProcessed`) only while
+        `sigverify` is on, whatever `transaction_history` says. Under pytest the
+        plugin turns it off before every test; set it back to `True` in a test
+        that relies on duplicates being rejected."""
         ...
 
     @sigverify.setter
@@ -567,6 +573,10 @@ class LiteSVM:
         Setting it toggles in place, preserving account state; re-enabling
         restores the default history window. The fuzz engine disables it for a
         run so repeated identical actions aren't rejected.
+
+        It rejects duplicates only while `sigverify` is also on: litesvm skips
+        the check when signature verification is off, as it is by default under
+        pytest.
 
         With this **and** `sigverify` both off, transaction signatures are neither
         verified nor used as a dedup key, so `tx`/`simulate` skip ed25519 signing
@@ -1066,7 +1076,8 @@ class Account:
 
 def default_svm() -> LiteSVM:
     """Return the process-global default SVM, created once on first access
-    (with sigverify and blockhash checks on)."""
+    (with sigverify and blockhash checks on). Under pytest the plugin turns
+    `sigverify` off before every test."""
     ...
 
 # --- precompile signing primitives (used by the ed25519/secp256k1/secp256r1

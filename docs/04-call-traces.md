@@ -24,7 +24,7 @@ print(res.call_trace)        # colored tree via Rich
 
 ## Rendering
 
-`CallTrace` is Rich-renderable: in a Rich context (`rich.print`, a notebook, the terminal) it shows the colored tree above; `str(call_trace)` / `print(...)` renders the same tree as plain text. The root line shows ✓/✗, total compute units, and — on failure — the structured error. Per node, the tree also renders decoded **events** as `⚡ EventName(...)` lines and a program's **return value** as a `➞ <value>` line (see [§10](10-return-values-and-events.md)).
+`CallTrace` is Rich-renderable: in a Rich context (`rich.print`, a notebook, the terminal) it shows the colored tree above; `str(call_trace)` / `print(...)` renders the same tree as plain text. The root line shows ✓/✗, total compute units, and — on failure — the structured error. Per node, the tree also renders decoded **events** as `⚡ EventName(...)` lines and a program's **return value** as a `➞ <value>` line (see [Return values & events](10-return-values-and-events.md)).
 
 ## Walking it programmatically
 
@@ -60,8 +60,8 @@ node.inner            # list[TracedInstruction] — child CPIs, in order
 node.status           # "success" | "failed" | "unknown" (frame never closed)
 node.compute_units    # int | None — cumulative CU for this frame (incl. its CPIs)
 node.error            # str | None — the raw `failed: <msg>` text if this frame failed
-node.raw_return_value # bytes | None — this frame's return data (§10)
-node.events           # list — this frame's decoded events (§10)
+node.raw_return_value # bytes | None — this frame's return data (see Return values & events)
+node.events           # list — this frame's decoded events (see Return values & events)
 node.events_raw       # list[bytes] — raw event payloads (disc ‖ Borsh) for this frame
 ```
 
@@ -96,4 +96,4 @@ dec.args           # {arg_name: value}
 dec.account_names  # role name per slot
 ```
 
-Decoding is driven by the registered program interfaces — the built-ins plus any generated `pytypes` programs (see [§7](07-programs-and-addresses.md)). An instruction whose program isn't registered renders as name-only; a matched-but-undecodable body surfaces a visible `<undecodable: …>` marker rather than silently empty args.
+Decoding is driven by the registered program interfaces — the built-ins plus any generated `pytypes` programs (see [Programs & addresses](07-programs-and-addresses.md)). An instruction whose program isn't registered renders as name-only; a matched-but-undecodable body surfaces a visible `<undecodable: …>` marker rather than silently empty args.

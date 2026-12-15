@@ -22,7 +22,7 @@ pda2 = Account.create_program_address([b"seed", a, bytes([bump])], program_id)
 
 A **seed** is raw bytes (`bytes` / `bytearray` / `memoryview`), or a `Pubkey` / `Account` contributing its 32 address bytes — so `a`, `a.pubkey` and `a.pubkey.to_bytes()` are interchangeable in that list. Unlike everywhere else an address is accepted, `str` and `int` are **refused** here: as a seed, `"vault"` means the UTF-8 literal rather than base58, and a small `int` means an index or bump rather than a 32-byte address, so guessing would quietly derive a *different, perfectly valid* PDA instead of raising. Spell it out — `b"vault"` for a literal, `Pubkey(x)` for an address.
 
-All of these bind to the global `svm` unless you pass `svm=other` (see [§5](05-svm-and-sysvars.md)). Keypairs created via `Account.new()`/`from_secret()` are remembered process-wide, so the harness can sign for them automatically later (see [§3](03-transactions.md)).
+All of these bind to the global `svm` unless you pass `svm=other` (see [The SVM & sysvars](05-svm-and-sysvars.md)). Keypairs created via `Account.new()`/`from_secret()` are remembered process-wide, so the harness can sign for them automatically later (see [Transactions](03-transactions.md)).
 
 When you only need the **address** (no SVM-bound handle), the same derivations exist on `Pubkey` and return a bare `Pubkey`:
 
@@ -45,9 +45,9 @@ acc.secret        # bytes — 64-byte secret (raises if no keypair)
 acc.svm           # the LiteSVM this handle is bound to
 ```
 
-`acc.sign(message)` produces a detached ed25519 signature over arbitrary bytes as a `SignedMessage` (raises if the account can't sign) — for the signature-verification precompiles and off-chain signature checks; see [§9](09-signing-and-precompiles.md).
+`acc.sign(message)` produces a detached ed25519 signature over arbitrary bytes as a `SignedMessage` (raises if the account can't sign) — for the signature-verification precompiles and off-chain signature checks; see [Signing & precompiles](09-signing-and-precompiles.md).
 
-> `lamports` is typed `u64`, so it flows straight into builder args / struct fields of that width without a type-checker complaint. See [§6](06-types-and-encoding.md).
+> `lamports` is typed `u64`, so it flows straight into builder args / struct fields of that width without a type-checker complaint. See [Types & encoding](06-types-and-encoding.md).
 
 ## Funding & seeding accounts
 
@@ -76,7 +76,7 @@ All three are **cheatcodes** — they mint and burn lamports out of thin air, wh
 
 Writing the balance of a *program* account re-loads its ELF into the program cache, and writing a *sysvar* account re-parses its data into the sysvar cache — correct, but not free.
 
-`set_account` is how you seed arbitrary program state for a test — e.g. write a Borsh-encoded account body (with its 8-byte discriminator) produced by `SomeAccount(...).encode()` (see [§6](06-types-and-encoding.md)):
+`set_account` is how you seed arbitrary program state for a test — e.g. write a Borsh-encoded account body (with its 8-byte discriminator) produced by `SomeAccount(...).encode()` (see [Types & encoding](06-types-and-encoding.md)):
 
 ```python
 data = MyAccount(owner=alice.pubkey, amount=42).encode()   # discriminator + body
@@ -84,7 +84,7 @@ svm.set_account(pda, lamports=svm.minimum_balance_for_rent_exemption(len(data)),
                 data=data, owner=PROGRAM_ID)
 ```
 
-Make an account rent-exempt with `svm.minimum_balance_for_rent_exemption(space)` (see [§5](05-svm-and-sysvars.md)).
+Make an account rent-exempt with `svm.minimum_balance_for_rent_exemption(space)` (see [The SVM & sysvars](05-svm-and-sysvars.md)).
 
 ## Labels
 

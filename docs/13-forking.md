@@ -15,7 +15,7 @@ With forking on, any account the SVM needs but doesn't have locally is fetched f
 Two precedence rules make this predictable:
 
 - **Local always wins.** Anything you `set_account` / `add_program` is never overwritten by the fork — your seeded state and your own program build take priority over mainnet.
-- **The feature set is yours, not the chain's.** Forking uses the SVM's own feature set (mainnet parity by default; diverge via the constructor's `activate=` / `deactivate=`, see [§5](05-svm-and-sysvars.md)) — it is *not* fetched from the forked chain.
+- **The feature set is yours, not the chain's.** Forking uses the SVM's own feature set (mainnet parity by default; diverge via the constructor's `activate=` / `deactivate=`, see [The SVM & sysvars](05-svm-and-sysvars.md)) — it is *not* fetched from the forked chain.
 
 ## Offline replay (CI)
 

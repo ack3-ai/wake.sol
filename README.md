@@ -110,8 +110,8 @@ long fuzzing campaigns. To get a wheel rather than an editable install,
 ## Documentation
 
 The [harness guide](docs/index.md) is the reference — start with
-[§1 Getting started](docs/01-getting-started.md), then
-[§8 Fuzzing](docs/08-fuzzing.md) for the fuzzer.
+[Getting started](docs/01-getting-started.md), then
+[Fuzzing](docs/08-fuzzing.md) for the fuzzer.
 
 ## Built by ack3
 

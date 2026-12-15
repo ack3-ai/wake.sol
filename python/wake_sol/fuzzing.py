@@ -102,10 +102,17 @@ class FuzzTest:
         can re-issue the same action without tripping litesvm's
         ``AlreadyProcessed`` dedup (litesvm has no moving blockhash, so identical
         txs would otherwise collide on signature). Pass ``transaction_history=True``
-        to keep the dedup — e.g. when auditing replay/idempotency; with it off a
+        (and set ``svm.sigverify = True`` in ``pre_sequence``: litesvm only
+        dedups while ``sigverify`` is on) to keep the dedup — e.g. when auditing
+        replay/idempotency; with it off a
         byte-identical tx can apply twice, which a real cluster forbids. The
         pytest plugin restores the SVM's ``True`` default before the next test,
         so this never leaks. See ``docs/05-svm-and-sysvars.md``.
+
+        ``sigverify`` is not set here: the pytest plugin turns it off before
+        every test, fuzz or not. To keep real signing in a fuzz test, set
+        ``svm.sigverify = True`` in ``pre_sequence``. See
+        ``docs/05-svm-and-sysvars.md``.
         """
         _run(cls, sequences_count, flows_count, transaction_history)
 
@@ -150,6 +157,7 @@ def _run(cls: type, sequences_count: int, flows_count: int, transaction_history:
 
     # Off by default: let a fuzzer re-issue identical actions without hitting
     # AlreadyProcessed. reset() preserves this, so set it once for the run.
+    # With sigverify also off (the plugin's per-test default), tx skips signing.
     sf.svm.transaction_history = transaction_history
 
     instance = cls()

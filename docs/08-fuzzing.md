@@ -134,7 +134,11 @@ FuzzTest.run(sequences_count, flows_count, *, transaction_history=False)
 
 Call it from inside an ordinary pytest test, so the plugin's per-test reset, seeding, and `--attach` all apply. `sequences_count × flows_count` is roughly your total action budget; more sequences = more independent starting points, more flows = deeper single runs.
 
-> `transaction_history` defaults to `False` here — the *opposite* of a plain `LiteSVM` — so a fuzzer can re-issue byte-identical transactions without tripping litesvm's `AlreadyProcessed` dedup. This is subtle; see [§5 → Transaction history](05-svm-and-sysvars.md#transaction-history--duplicate-transactions). Pass `transaction_history=True` to keep the dedup (e.g. when auditing replay).
+> `transaction_history` defaults to `False` here — the *opposite* of a plain `LiteSVM` — so a fuzzer can re-issue byte-identical transactions without tripping litesvm's `AlreadyProcessed` dedup. This is subtle; see [The SVM & sysvars → Transaction history](05-svm-and-sysvars.md#transaction-history--duplicate-transactions). Pass `transaction_history=True` and set `svm.sigverify = True` in `pre_sequence` to keep the dedup (e.g. when auditing replay); litesvm skips it while `sigverify` is off.
+>
+> Signature verification is off as well: the pytest plugin turns it off before every test ([The SVM & sysvars → Signature verification](05-svm-and-sysvars.md#signature-verification)). With both off, `tx` skips signing entirely. A flow that marks the wrong account as signer then still succeeds, so check that a finding's transaction is signed by accounts the actor really controls, or set `svm.sigverify = True` in `pre_sequence` to keep real signing for the whole run.
+>
+> The pytest plugin resets both switches before every test (`sigverify` off, `transaction_history` on), so a fuzz run never leaks them into the next test.
 
 ## Randomness & reproducibility
 
@@ -152,7 +156,7 @@ The base seed is printed in the test summary. To replay a failing run exactly:
 pytest --seed <hex> "tests/test_fuzz_counter.py::test_fuzz_counter"
 ```
 
-> **Determinism is your responsibility inside flows.** Anything that pulls entropy from outside the seeded RNG — `time`, `os.urandom`, an unseeded `Keypair`, wall-clock — breaks reproducibility. Draw from `wake_sol.random` and control time with `svm.warp_to_slot` / `svm.warp_to_timestamp` (§5).
+> **Determinism is your responsibility inside flows.** Anything that pulls entropy from outside the seeded RNG — `time`, `os.urandom`, an unseeded `Keypair`, wall-clock — breaks reproducibility. Draw from `wake_sol.random` and control time with `svm.warp_to_slot` / `svm.warp_to_timestamp` ([The SVM & sysvars](05-svm-and-sysvars.md)).
 
 ## Reading the output
 
@@ -199,17 +203,17 @@ A `FuzzTest` failure also writes a JSON crash log under `.wake-sol/logs/crashes/
 }
 ```
 
-The `reproduce` line is copy-paste ready. Only `FuzzTest` failures produce a crash log; ordinary test failures don't. Writing is best-effort — if the log can't be written it's skipped silently, never masking the real failure. Under `wake-sol test -P N` each worker writes into its own `crashes/process-<N>/` directory and the server lists them all (see [§14 → Crash logs](14-parallel-running.md#crash-logs)).
+The `reproduce` line is copy-paste ready. Only `FuzzTest` failures produce a crash log; ordinary test failures don't. Writing is best-effort — if the log can't be written it's skipped silently, never masking the real failure. Under `wake-sol test -P N` each worker writes into its own `crashes/process-<N>/` directory and the server lists them all (see [Parallel running → Crash logs](14-parallel-running.md#crash-logs)).
 
 ## Notes & limits
 
-- **Failed transactions raise.** `tx()` raises `TransactionFailed` on error, so an unexpected failure propagates and is reported as a found bug. For a flow that *expects* a failure (negative testing), catch it locally with `may_fail` / `must_fail` (from `wake_sol`) — see [§11](11-errors.md).
+- **Failed transactions raise.** `tx()` raises `TransactionFailed` on error, so an unexpected failure propagates and is reported as a found bug. For a flow that *expects* a failure (negative testing), catch it locally with `may_fail` / `must_fail` (from `wake_sol`) — see [Errors](11-errors.md).
 - **The fuzzer is random, not coverage-guided.** Selection is weighted-random; there's no feedback loop steering it toward new code. Use `weight`, `precondition`, and the stats table to make sure the interesting flows actually run.
-- **Run many seeds at once.** `wake-sol test -P N` launches N independent workers, each a full run with its own seed — the "N seeds overnight" use case. See [§14 Parallel running](14-parallel-running.md).
+- **Run many seeds at once.** `wake-sol test -P N` launches N independent workers, each a full run with its own seed — the "N seeds overnight" use case. See [Parallel running](14-parallel-running.md).
 - **Not (yet) here:** shrinking of a failing sequence. A failure is reproduced from its seed + flow trace, not minimized.
 
 ## Where to go next
 
-- Build the instructions your flows send → [§3 Transactions](03-transactions.md)
-- Model and read account state for invariants → [§2 Accounts](02-accounts.md)
-- Control time / blockhash / the `transaction_history` toggle → [§5 The SVM & sysvars](05-svm-and-sysvars.md)
+- Build the instructions your flows send → [Transactions](03-transactions.md)
+- Model and read account state for invariants → [Accounts](02-accounts.md)
+- Control time / blockhash / the `transaction_history` toggle → [The SVM & sysvars](05-svm-and-sysvars.md)
