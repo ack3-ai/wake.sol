@@ -31,7 +31,7 @@ assert acc.exists and acc.lamports == ...          # served from ./fork-cache
 
 The typical loop: run the scenario **once online** to populate the cache, then switch to `offline=True` for repeatable runs.
 
-An offline replay only works if the scenario touches the same addresses it recorded. `Account.new()` keypairs come from `wake_sol.random`, so they change with the seed. Create the scenario's actors with `Account.named("alice", lamports)` instead, whose address depends only on the name ([§2](02-accounts.md)). To give an actor tokens of a mainnet mint whose authority you do not hold (USDC, say), use `svm.deal_token(alice, USDC_MINT, amount)` ([§2](02-accounts.md#token-balances-and-state)).
+An offline replay only works if the scenario touches the same addresses it recorded. `Account.new()` keypairs come from `wake_sol.random`, so they change with the seed. Create the scenario's actors with `Account.named("alice", lamports)` instead, whose address depends only on the name ([§2](02-accounts.md)). To give an actor tokens of a mainnet mint whose authority you do not hold (USDC, say), use `deal_token(svm, alice, USDC_MINT, amount)` from the [wake-sol-spl extension](../extensions/spl/README.md#token-balances-and-state).
 
 ## Auditing your own build: `exclude`
 

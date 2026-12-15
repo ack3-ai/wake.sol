@@ -91,38 +91,14 @@ Make an account rent-exempt with `svm.minimum_balance_for_rent_exemption(space)`
 
 ## Token balances and state
 
-The token builders (`svm.token`, `svm.token_2022`, [§7](07-programs-and-addresses.md)) only build instructions. Reading a mint or token account, and setting a token balance, sit next to `svm.airdrop`:
+Typed readers for mints and token accounts (`token_account(svm, ata).amount`, `token_mint(svm, mint).supply`, Token-2022 extensions included) and the `deal_token` cheatcode, which sets a token balance, come with the [wake-sol-spl extension](../extensions/spl/README.md#token-balances-and-state):
 
 ```python
-acct = svm.token_account(ata)     # -> TokenAccount
-acct.mint, acct.owner, acct.amount, acct.delegate, acct.delegated_amount
-acct.state, acct.frozen, acct.close_authority, acct.is_native
+from wake_sol_spl import deal_token, token_account
 
-m = svm.token_mint(mint)          # -> TokenMint
-m.supply, m.decimals, m.mint_authority, m.freeze_authority
-
-ata = svm.deal_token(alice, mint, 1_000 * 10**6)   # set alice's balance; returns her ATA
+ata = deal_token(svm, alice, mint, 1_000 * 10**6)
+assert token_account(svm, ata).amount == 1_000 * 10**6
 ```
-
-Both readers work for SPL Token and Token-2022; the program is taken from the account's owner, and any other owner raises `ValueError`. For Token-2022 they also return the common extensions as typed fields (`None`, or `False`/`0`, when the extension is absent):
-
-| `TokenMint` | `TokenAccount` |
-|---|---|
-| `transfer_fee_config` (both fees, their epochs, authorities, `withheld_amount`) | `withheld_amount` (fees waiting to be harvested) |
-| `paused`, `pause_authority` | `cpi_guard`, `memo_required` |
-| `default_account_state` | `immutable_owner`, `non_transferable` |
-| `metadata_pointer`, `metadata` (name, symbol, uri, update authority, additional fields) | |
-| `permanent_delegate`, `mint_close_authority`, `non_transferable` | |
-
-`extensions` holds every extension's raw value bytes by `ExtensionType`, so an uncommon one is still readable. `transfer_fee_config.fee(amount, epoch=None)` gives the fee Token-2022 withholds from a transfer of `amount`: it picks the older or newer fee by epoch (default: the SVM's current epoch) and rounds as the program's `calculate_fee` does (ceiling, capped at the maximum):
-
-```python
-cfg = svm.token_mint(mint).transfer_fee_config
-alice.tx(T.transfer_checked(amount, 6, source=a, mint=mint, destination=b, authority=alice))
-assert svm.token_account(b).amount == before + amount - cfg.fee(amount)
-```
-
-**`svm.deal_token(owner, mint, amount, adjust_supply=True)`** is a cheatcode, like Foundry's `deal`: it sets `owner`'s balance in their associated token account to `amount`. If the account is missing it is first created with the real ATA instruction, so a Token-2022 account gets the size and extensions the mint requires (`ImmutableOwner`, `TransferFeeAmount`, …). The fee is paid by a fixed internal account, not by `owner`, which needs no lamports. Only the 8 amount bytes are then written; every extension is kept. With `adjust_supply` (the default) the mint's supply moves by the same difference, so supply invariants keep holding. It also works on a [fork](13-forking.md), for example to give an account mainnet USDC whose mint authority you do not hold. Pass `adjust_supply=False` to leave the supply untouched. The native (wrapped SOL) mints raise `NotImplementedError`: their balance is backed by lamports, so fund the account and send `sync_native` instead.
 
 ## Labels
 

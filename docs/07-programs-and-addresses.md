@@ -2,9 +2,9 @@
 
 # 7 · Programs & addresses
 
-## Built-in builders: `svm.system`, `svm.token`, `svm.token_2022`
+## Built-in builders: `svm.system`, `svm.token`
 
-The System, SPL Token, Token-2022 and Associated-Token programs ship as hand-written builders, following the same **data-first, accounts-keyword-only** convention as generated programs. Every builder is pure: it returns an `Instruction` and never reads chain state. To read a mint or token account, or set a balance, see [token state](02-accounts.md#token-balances-and-state).
+The System, SPL Token and Associated-Token programs ship as hand-written builders, following the same **data-first, accounts-keyword-only** convention as generated programs. Every builder is pure: it returns an `Instruction` and never reads chain state. Token-2022's builders, and helpers to read a mint or token account or set a balance, are in the [wake-sol-spl extension](16-extensions.md).
 
 ```python
 # System
@@ -13,7 +13,7 @@ svm.system.create_account(lamports, space, owner, *, from_, to)
 svm.system.assign(owner, *, account)
 svm.system.allocate(space, *, account)
 
-# SPL Token (and Token-2022: the same builders on svm.token_2022)
+# SPL Token (svm.token is the class Token)
 svm.token.initialize_mint2(decimals, mint_authority, freeze_authority=None, *, mint)
 svm.token.initialize_account3(owner, *, account, mint)
 svm.token.initialize_immutable_owner(*, account)
@@ -38,70 +38,19 @@ svm.token.create_ata(funder, owner, mint)                # fails if it exists
 svm.token.create_ata_idempotent(funder, owner, mint)     # no-op if it exists
 ```
 
-Each returns an `Instruction` you hand to `account.tx(...)` / `simulate(...)`. They decode in call traces just like generated programs. `svm.system.program_id` / `svm.token.program_id` / `svm.token_2022.program_id` give the program addresses. `set_authority` takes an `AuthorityType` (`AuthorityType.MintTokens`, `.FreezeAccount`, `.AccountOwner`, `.CloseAccount`, and the Token-2022 extension authorities); `new_authority=None` removes it.
+Each returns an `Instruction` you hand to `account.tx(...)` / `simulate(...)`. They decode in call traces just like generated programs. `svm.system.program_id` / `svm.token.program_id` give the program addresses. `set_authority` takes an `AuthorityType` (`AuthorityType.MintTokens`, `.FreezeAccount`, `.AccountOwner`, `.CloseAccount`, and the Token-2022 extension authorities); `new_authority=None` removes it.
+
+Each builder class also carries its program's errors, as a generated program's class does: `must_fail(Token.InsufficientFunds)`, or `must_fail(Token.Error)` for any SPL Token error. See [Token errors](11-errors.md#token-and-token-2022-errors).
 
 ### Token-2022
 
-`svm.token_2022` (the class `Token2022`, also importable from `wake_sol`) subclasses `svm.token` and only changes `program_id`. Every builder above, `ata_address` and `create_ata` included, targets Token-2022, so a test can run against both programs without changing a call site:
+Token-2022 runs the same base instruction set, and the core decodes it in call traces. Its builder `Token2022` (a `Token` subclass, so every builder above targets Token-2022 too), its extension instructions (transfer fees, pausable, CPI guard, …), the `mint_len` / `account_len` size helpers and its errors come with the [wake-sol-spl extension](../extensions/spl/README.md#token-2022-builders):
 
 ```python
-@pytest.mark.parametrize("tok", [svm.token, svm.token_2022])
-def test_transfer(tok):
-    ...
-    alice.tx(tok.transfer_checked(10, 6, source=a, mint=mint, destination=b, authority=alice))
+from wake_sol_spl import Token2022
+
+alice.tx(Token2022.transfer_checked(10, 6, source=a, mint=mint, destination=b, authority=alice))
 ```
-
-On top of the base set it has the extension builders. Mint extensions are sent after `create_account` and before `initialize_mint2`; account extensions need room in the account first (`reallocate`).
-
-```python
-T = svm.token_2022
-# transfer fee
-T.initialize_transfer_fee_config(config_authority, withdraw_authority, basis_points, maximum_fee, *, mint)
-T.set_transfer_fee(basis_points, maximum_fee, *, mint, authority)   # takes effect 2 epochs later
-T.transfer_checked_with_fee(amount, decimals, fee, *, source, mint, destination, authority)
-T.harvest_withheld_tokens_to_mint(*, mint, sources)
-T.withdraw_withheld_tokens_from_mint(*, mint, destination, authority)
-T.withdraw_withheld_tokens_from_accounts(*, mint, destination, authority, sources)
-# default account state
-T.initialize_default_account_state(AccountState.Frozen, *, mint)
-T.update_default_account_state(state, *, mint, freeze_authority)
-# pausable
-T.initialize_pausable_config(authority, *, mint)
-T.pause(*, mint, authority)
-T.resume(*, mint, authority)
-# other mint set-up
-T.initialize_mint_close_authority(close_authority, *, mint)
-T.initialize_permanent_delegate(delegate, *, mint)
-T.initialize_metadata_pointer(authority, metadata_address, *, mint)
-T.initialize_non_transferable_mint(*, mint)
-# token-account extensions
-T.reallocate([ExtensionType.CpiGuard, ExtensionType.MemoTransfer], *, account, payer, owner)
-T.enable_cpi_guard(*, account, owner)
-T.disable_cpi_guard(*, account, owner)
-T.enable_required_memo_transfers(*, account, owner)
-T.disable_required_memo_transfers(*, account, owner)
-```
-
-CPI guard and required memos are separate enable/disable builders with no boolean argument, because on the wire *enable* is 0 and *disable* is 1. A transfer into a memo-required account must follow a Memo-program instruction in the same transaction (`MEMO_PROGRAM_ID`).
-
-Each builder class also carries its program's errors, as a generated program's class does. Match them with `must_fail(Token2022.MintPaused)`, `must_fail(Token.InsufficientFunds)`, or `must_fail(Token2022.Error)` for any Token-2022 error. The two programs' classes are distinct, so use the class of the program you sent to. See [Token and Token-2022 errors](11-errors.md#token-and-token-2022-errors).
-
-Sizing a mint with extensions is the error-prone part, so it is computed for you. `mint_len` / `account_len` take `ExtensionType`s and return the data length Token-2022 expects (82 / 165 with none):
-
-```python
-from wake_sol import ExtensionType as E
-
-n = T.mint_len([E.TransferFeeConfig, E.DefaultAccountState])    # 283
-admin.tx(
-    svm.system.create_account(svm.minimum_balance_for_rent_exemption(n), n, T.program_id,
-                              from_=admin, to=mint),
-    T.initialize_transfer_fee_config(admin, admin, 250, 5_000_000, mint=mint),
-    T.initialize_default_account_state(AccountState.Frozen, mint=mint),
-    T.initialize_mint2(6, admin, admin, mint=mint),
-)
-```
-
-`TokenMetadata` is variable-length, so `mint_len` refuses it: size the mint for its fixed extensions and fund it with enough lamports for the metadata, which Token-2022 writes by reallocating the account. Layouts, tags and sizes follow Token-2022 program@v10.0.0, the build LiteSVM preloads. Confidential transfers, transfer hooks, interest-bearing and scaled-UI-amount mints, and token groups have no builders.
 
 ## Well-known address constants
 
