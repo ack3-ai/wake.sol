@@ -9,7 +9,7 @@ updates, off-chain-signed permits, passkey auth, …) verifies here exactly as i
 would on-chain.
 
 This page covers detached **signing** and building those precompile
-instructions. Transaction signing itself is automatic — see [§3](03-transactions.md).
+instructions. Transaction signing itself is automatic — see [Transactions](03-transactions.md).
 
 ## The claim: `SignedMessage`
 
@@ -38,7 +38,7 @@ smr = r.sign(b"authorize")    # SHA-256, low-S normalized
 ```
 
 `Key.new()` seeds from `wake_sol.random`, so keys are **reproducible from the
-`--seed`** just like `Account.new()` ([§8](08-fuzzing.md)). `Key.from_secret(bytes)`
+`--seed`** just like `Account.new()` ([Fuzzing](08-fuzzing.md)). `Key.from_secret(bytes)`
 reconstructs a known key.
 
 ## Building a verify instruction

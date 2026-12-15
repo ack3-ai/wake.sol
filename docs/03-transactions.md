@@ -10,7 +10,7 @@ res = alice.tx(ix)            # build → sign → send (commits state)
 sim = alice.simulate(ix)      # build → sign → run, but commit nothing
 ```
 
-Both take any number of instructions (executed in order) and, **on success**, return a [`TransactionResult`](#transactionresult). A **failed** transaction raises `TransactionFailed` instead of returning — see [§11 Errors](11-errors.md):
+Both take any number of instructions (executed in order) and, **on success**, return a [`TransactionResult`](#transactionresult). A **failed** transaction raises `TransactionFailed` instead of returning — see [Errors](11-errors.md):
 
 ```python
 def tx(self, *ixs: Instruction,
@@ -21,7 +21,7 @@ def simulate(self, *ixs: Instruction,
              lookup_tables: Sequence[AddressLike] = ()) -> TransactionResult: ...
 ```
 
-`self` (the account you call it on) is the **fee payer** and must hold a keypair (unless the SVM has `sigverify` off — see below). The recent blockhash is taken from the bound SVM. Passing `lookup_tables=` builds a **v0** transaction that sources accounts from those Address Lookup Tables; omitting it builds a legacy transaction — see [§12](12-lookup-tables.md).
+`self` (the account you call it on) is the **fee payer** and must hold a keypair (unless the SVM has `sigverify` off — see below). The recent blockhash is taken from the bound SVM. Passing `lookup_tables=` builds a **v0** transaction that sources accounts from those Address Lookup Tables; omitting it builds a legacy transaction — see [Lookup tables](12-lookup-tables.md).
 
 ## `tx` vs `simulate`
 
@@ -46,7 +46,7 @@ Two independent things:
 
    If none yields a key, `tx`/`simulate` raises `no keypair known for required signer <addr>; pass it via signers=`.
 
-   **Except with `sigverify` off**, which is the default under pytest ([§5](05-svm-and-sysvars.md#signature-verification)). When the bound SVM has `svm.sigverify = False`, an unresolvable key — the fee payer included — is no longer an error: that signature slot is left as a placeholder and the runtime accepts it. That is how you send a transaction as an account you hold no key for, to exercise a program's own signer checks. It also means a test that marks the wrong account as signer still passes; set `svm.sigverify = True` in a test that must prove the signers hold their keys.
+   **Except with `sigverify` off**, which is the default under pytest ([The SVM & sysvars](05-svm-and-sysvars.md#signature-verification)). When the bound SVM has `svm.sigverify = False`, an unresolvable key — the fee payer included — is no longer an error: that signature slot is left as a placeholder and the runtime accepts it. That is how you send a transaction as an account you hold no key for, to exercise a program's own signer checks. It also means a test that marks the wrong account as signer still passes; set `svm.sigverify = True` in a test that must prove the signers hold their keys.
 
 So `signers=` is a **fallback supply of keys** for a required signer the harness can't otherwise resolve. Because created signing accounts auto-register, you usually don't need it:
 
@@ -70,24 +70,24 @@ svm.system.transfer(1, from_=writable_signer(alice), to=bob)   # explicit privil
 
 ## TransactionResult
 
-`tx` / `simulate` return a `TransactionResult` **only on success** (`res.success` is then always `True`). A failure raises `TransactionFailed`; you reach the failed receipt through the exception's `.tx` — see [§11 Errors](11-errors.md).
+`tx` / `simulate` return a `TransactionResult` **only on success** (`res.success` is then always `True`). A failure raises `TransactionFailed`; you reach the failed receipt through the exception's `.tx` — see [Errors](11-errors.md).
 
 ```python
 res.success                  # bool (True for a returned result)
 res.signature                # bytes | None  (None for simulate; all-zero if signing was skipped)
 res.logs                     # list[str]     — raw program logs (tx-wide)
 res.compute_units_consumed   # int
-res.call_trace               # CallTrace     — decoded instruction tree (§4)
+res.call_trace               # CallTrace     — decoded instruction tree (see Call traces)
 
-res.return_value             # decoded return value (per IDL `returns`), or None    (§10)
-res.raw_return_value         # raw return-data bytes, or None                       (§10)
-res.return_program_id        # Pubkey that set the return data, or None             (§10)
-res.decode_return(u64)       # decode the return data against an explicit type      (§10)
-res.events                   # list — decoded events (emit! / emit_cpi!)            (§10)
+res.return_value             # decoded return value (per IDL `returns`), or None    (see Return values & events)
+res.raw_return_value         # raw return-data bytes, or None                       (see Return values & events)
+res.return_program_id        # Pubkey that set the return data, or None             (see Return values & events)
+res.decode_return(u64)       # decode the return data against an explicit type      (see Return values & events)
+res.events                   # list — decoded events (emit! / emit_cpi!)            (see Return values & events)
 
 res.error                    # TransactionFailed | None — the exception, or None on success
 ```
 
-Return values and events have their own page — see [§10](10-return-values-and-events.md). Error handling (the typed hierarchy, `must_fail` / `may_fail`) is [§11](11-errors.md).
+Return values and events have their own page — see [Return values & events](10-return-values-and-events.md). Error handling (the typed hierarchy, `must_fail` / `may_fail`) is [Errors](11-errors.md).
 
-> **A note on `signature`.** When the sending SVM has **both** `sigverify` and `transaction_history` off, signatures are cosmetic (never verified, never used as a dedup key), so `tx` skips ed25519 signing entirely and leaves the all-zero placeholder — `res.signature` is then the 64-byte all-zero placeholder rather than a real signature. See [§5](05-svm-and-sysvars.md).
+> **A note on `signature`.** When the sending SVM has **both** `sigverify` and `transaction_history` off, signatures are cosmetic (never verified, never used as a dedup key), so `tx` skips ed25519 signing entirely and leaves the all-zero placeholder — `res.signature` is then the 64-byte all-zero placeholder rather than a real signature. See [The SVM & sysvars](05-svm-and-sysvars.md).

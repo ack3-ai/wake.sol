@@ -156,8 +156,9 @@ impl PyAccount {
         let t_sign = std::time::Instant::now();
         let n_sig = message.header().num_required_signatures as usize;
 
-        // Fast path: when signatures are neither verified (`sigverify` off) nor
-        // used as the `AlreadyProcessed` dedup key (`transaction_history` off),
+        // Fast path: with `sigverify` off, signatures are neither verified nor
+        // checked for duplicates (litesvm skips its `AlreadyProcessed` check).
+        // With `transaction_history` also off they are not even recorded, so
         // they're cosmetic. Leave every slot at its placeholder and skip the
         // per-signer ed25519 work — plus the `message.serialize()` and keystore
         // lock it needs — entirely. This is the hot path for the fuzz engine,

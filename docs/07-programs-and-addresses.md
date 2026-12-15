@@ -43,7 +43,7 @@ from wake_sol import (
 )
 ```
 
-`SYSTEM_PROGRAM_ID == Pubkey(0)`. "Rent" is a **sysvar** (a read-only account), not a program — use `RENT_SYSVAR` as an account; compute rent-exemption with `svm.minimum_balance_for_rent_exemption(...)` (see [§5](05-svm-and-sysvars.md)). The three `*_PROGRAM_ID`s at the end are the signature-verification **precompiles** (always enabled) — build instructions for them with the `ed25519` / `secp256k1` / `secp256r1` modules ([§9](09-signing-and-precompiles.md)).
+`SYSTEM_PROGRAM_ID == Pubkey(0)`. "Rent" is a **sysvar** (a read-only account), not a program — use `RENT_SYSVAR` as an account; compute rent-exemption with `svm.minimum_balance_for_rent_exemption(...)` (see [The SVM & sysvars](05-svm-and-sysvars.md)). The three `*_PROGRAM_ID`s at the end are the signature-verification **precompiles** (always enabled) — build instructions for them with the `ed25519` / `secp256k1` / `secp256r1` modules ([Signing & precompiles](09-signing-and-precompiles.md)).
 
 ## Generated programs (`pytypes`)
 
@@ -59,9 +59,9 @@ alice.tx(ix)
 Highlights of the generated surface:
 
 - **Builders are classmethods** — call `MyProgram.do_thing(...)` directly; there is no instance state to construct. (`MyProgram().do_thing(...)` still works, but the `()` does nothing.)
-- **Builders** follow the data-first / accounts-keyword-only convention; account params are `MetaLike` ([§6](06-types-and-encoding.md)).
+- **Builders** follow the data-first / accounts-keyword-only convention; account params are `MetaLike` ([Types & encoding](06-types-and-encoding.md)).
 - **Fixed-address accounts default automatically** — `system_program`, token programs, and sysvars are filled from the IDL's `address` (or a well-known name), so you usually don't pass them.
-- **Types** are `@dataclass`es subclassing `BorshStruct`, so `SomeAccount(...).encode()` / `SomeAccount.decode(bytes)` work for seeding/reading account state ([§2](02-accounts.md), [§6](06-types-and-encoding.md)).
+- **Types** are `@dataclass`es subclassing `BorshStruct`, so `SomeAccount(...).encode()` / `SomeAccount.decode(bytes)` work for seeding/reading account state ([Accounts](02-accounts.md), [Types & encoding](06-types-and-encoding.md)).
 - Under pytest, a top-level `pytypes/` package is **auto-imported**, so generated programs are registered with no wiring.
 
 The generator is deterministic and pins provenance for every emitted module (see the `__provenance__` block and `pytypes/_manifest.json`). Quick start:

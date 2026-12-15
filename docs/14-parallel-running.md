@@ -37,7 +37,7 @@ To reproduce a failure, take the failing worker's seed and re-run it single-proc
 pytest --seed 3d4ad2957d262442 "tests/test_fuzz_counter.py::test_fuzz_counter"
 ```
 
-Reproduction works because per-test seeding is derived — `sha256(base_seed + nodeid)` — so a single seed reproduces a single test regardless of how it was scheduled (see [§8 → Randomness & reproducibility](08-fuzzing.md#randomness--reproducibility)).
+Reproduction works because per-test seeding is derived — `sha256(base_seed + nodeid)` — so a single seed reproduces a single test regardless of how it was scheduled (see [Fuzzing → Randomness & reproducibility](08-fuzzing.md#randomness--reproducibility)).
 
 Pin specific worker seeds with `-S <hex>` (repeatable); any remaining workers get a random seed:
 
@@ -112,7 +112,7 @@ BadFuzz — aggregated flow stats across 2 workers (4 sequences, 40 flow-steps)
 └──────┴────────┴─────┴─────────┴──────────────┘
 ```
 
-The label shows the summed budget — `N sequences` and `N × flows_count` flow-steps across the workers. It's the same table you'd see single-process (see [§8 → Reading the output](08-fuzzing.md#reading-the-output)), just totalled across the parallel runs, so dead-flow warnings still fire on the aggregate. Each worker's own per-run table is still in its `.ansi` log if you want the per-seed breakdown.
+The label shows the summed budget — `N sequences` and `N × flows_count` flow-steps across the workers. It's the same table you'd see single-process (see [Fuzzing → Reading the output](08-fuzzing.md#reading-the-output)), just totalled across the parallel runs, so dead-flow warnings still fire on the aggregate. Each worker's own per-run table is still in its `.ansi` log if you want the per-seed breakdown.
 
 ## Crash logs
 
@@ -130,7 +130,7 @@ Crash logs:
   #1 test_smoke_fuzz.py::test_bad: .wake-sol/logs/crashes/process-1/2026...json
 ```
 
-Each file records the failing node id, the worker's seed, the `pytest --seed …` reproduce line verbatim, the `FuzzTest` class, the failing sequence/flow index, the failing step (`"flow increment"` / `"invariant counter_matches_model"`), the flow trace, and the exception's type and value. Non-fuzz test failures write nothing. Crash logs are best-effort — a failure to write one never masks the underlying test failure. See [§8 → Crash logs](08-fuzzing.md#crash-logs) for the single-process form.
+Each file records the failing node id, the worker's seed, the `pytest --seed …` reproduce line verbatim, the `FuzzTest` class, the failing sequence/flow index, the failing step (`"flow increment"` / `"invariant counter_matches_model"`), the flow trace, and the exception's type and value. Non-fuzz test failures write nothing. Crash logs are best-effort — a failure to write one never masks the underlying test failure. See [Fuzzing → Crash logs](08-fuzzing.md#crash-logs) for the single-process form.
 
 ## Notes & limits
 
@@ -140,5 +140,5 @@ Each file records the failing node id, the worker's seed, the `pytest --seed …
 
 ## Where to go next
 
-- Write the fuzz tests you'll run in parallel → [§8 Fuzzing](08-fuzzing.md)
-- Reproduce and debug a single failing seed → [§8 → Randomness & reproducibility](08-fuzzing.md#randomness--reproducibility)
+- Write the fuzz tests you'll run in parallel → [Fuzzing](08-fuzzing.md)
+- Reproduce and debug a single failing seed → [Fuzzing → Randomness & reproducibility](08-fuzzing.md#randomness--reproducibility)

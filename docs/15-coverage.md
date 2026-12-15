@@ -250,5 +250,5 @@ The practical reading: coverage is close to free on ordinary unit tests, and exp
 
 ## Where to go next
 
-- Drive more of the program before measuring → [§8 Fuzzing](08-fuzzing.md)
-- Collect across N seeds at once → [§14 Parallel running](14-parallel-running.md)
+- Drive more of the program before measuring → [Fuzzing](08-fuzzing.md)
+- Collect across N seeds at once → [Parallel running](14-parallel-running.md)
