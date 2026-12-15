@@ -18,14 +18,18 @@ Hierarchy (the vocabulary you pass to ``must_fail`` / ``may_fail`` / catch)::
     ├─ ProgramError                       # base for program-defined codes
     │   ├─ <Program>Error.<Name>          # generated per IDL errors[] (>= 6000)
     │   ├─ SystemProgramError.<Name>      # builtin: native System program
-    │   └─ TokenError.<Name>              # builtin: SPL Token / Token-2022
+    │   └─ TokenError                     # builtin: either token program
+    │       ├─ Token.Error.<Name>         #   classic SPL Token (Token.<Name>)
+    │       └─ Token2022.Error.<Name>     #   Token-2022 (Token2022.<Name>)
     └─ UnknownError                       # a Custom(code) matched by nobody
 
 The base classes live in :mod:`._errors_base`; the concrete leaf classes are real
 ``class`` statements in the generated :mod:`._errors_catalog` package (so type
 checkers see ``AnchorError.ConstraintSeeds`` etc.). This module attaches those
 leaves onto their bases at import (the ``setattr`` loop below) and owns the
-raise-path resolver :func:`build`.
+raise-path resolver :func:`build`. The token leaves are the exception: like a
+generated program's, they hang off the builder classes (``Token.InsufficientFunds``,
+``Token2022.MintPaused``), which import them in their class bodies.
 
 The raised instance carries the error-intrinsic scalars flat (``code``,
 ``instruction_index``, ``account_index``) and links the execution receipt as
@@ -63,7 +67,7 @@ from ._errors_catalog.anchor import BY_CODE as _ANCHOR_BY_CODE
 from ._errors_catalog.solana import BY_NAME as _SOLANA_BY_NAME
 from ._errors_catalog.system import BY_CODE as _SYSTEM_BY_CODE
 from ._errors_catalog.token import BY_CODE as _TOKEN_BY_CODE
-from ._errors_catalog.token import CLASSIC_BY_CODE as _TOKEN_CLASSIC_BY_CODE
+from ._errors_catalog.token_2022 import BY_CODE as _TOKEN_2022_BY_CODE
 
 ANCHOR_USER_ERROR_OFFSET = 6000
 
@@ -73,12 +77,11 @@ def _attach_leaves() -> None:
     ``AnchorError.ConstraintSeeds`` — the runtime side of the ``if TYPE_CHECKING:``
     member declarations in ``_errors_base``. Same names can coexist across catalogs
     (e.g. Solana/Token ``InsufficientFunds``): distinct classes on distinct bases,
-    never sharing a namespace."""
+    never sharing a namespace. (Token's leaves are bound by the builder classes.)"""
     for base, leaves in (
         (SolanaError, _SOLANA_BY_NAME.values()),
         (AnchorError, _ANCHOR_BY_CODE.values()),
         (SystemProgramError, _SYSTEM_BY_CODE.values()),
-        (TokenError, _TOKEN_BY_CODE.values()),
     ):
         for cls in leaves:
             setattr(base, cls.__name__, cls)
@@ -89,10 +92,11 @@ _attach_leaves()
 # Originating-program address (base58) -> that program's {code: class} table.
 _BUILTIN_BY_PROGRAM: dict[str, dict[int, type]] = {
     str(SYSTEM_PROGRAM_ID): _SYSTEM_BY_CODE,
-    # Classic Token raises only 0..=19; a code past that from it stays
-    # UnknownError instead of being read as a Token-2022-only variant.
-    str(TOKEN_PROGRAM_ID): _TOKEN_CLASSIC_BY_CODE,
-    str(TOKEN_2022_PROGRAM_ID): _TOKEN_BY_CODE,  # 0..=19 shared, then extensions
+    # Each token program resolves to its own classes. Classic Token's table
+    # stops at 19, so a code past that from it stays UnknownError instead of
+    # being read as a Token-2022-only variant.
+    str(TOKEN_PROGRAM_ID): _TOKEN_BY_CODE,
+    str(TOKEN_2022_PROGRAM_ID): _TOKEN_2022_BY_CODE,
 }
 
 

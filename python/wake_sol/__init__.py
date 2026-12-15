@@ -75,6 +75,11 @@ from ._errors import (
     register_errors,
 )
 
+#: Any error from one token program, as generated programs alias theirs
+#: (``MyProgramError = MyProgram.Error``). ``TokenError`` matches either.
+SplTokenError = Token.Error
+Token2022Error = Token2022.Error
+
 #: The process-global SVM, created once in Rust. This is the implicit target
 #: for ``Account(...)`` when no ``svm=`` is passed. Make separate chains with
 #: ``LiteSVM()``.
@@ -129,7 +134,9 @@ __all__ = [
     "Rent",
     "ReturnDataError",
     "SolanaError",
+    "SplTokenError",
     "SystemProgramError",
+    "Token2022Error",
     "TokenError",
     "TracedInstruction",
     "TransactionFailed",

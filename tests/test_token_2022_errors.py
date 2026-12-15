@@ -19,6 +19,8 @@ from wake_sol import (
     ExtensionType as E,
     Instruction,
     Pubkey,
+    Token,
+    Token2022,
     TokenError,
     must_fail,
     svm,
@@ -79,7 +81,7 @@ def via_cpi(ix: Instruction) -> Instruction:
 # --------------------------------------------------------------------------- #
 def test_transfer_fee_exceeds_maximum():
     admin = funded()
-    with must_fail(TokenError.TransferFeeExceedsMaximum) as e:
+    with must_fail(Token2022.TransferFeeExceedsMaximum) as e:
         fee_mint(admin, bps=10_001)
     assert e.value.code == 30
 
@@ -88,7 +90,7 @@ def test_mint_required_for_transfer():
     admin, alice, bob = funded(), funded(), funded()
     mint = fee_mint(admin)
     a, b = open_ata(admin, alice, mint, 1_000), open_ata(admin, bob, mint)
-    with must_fail(TokenError.MintRequiredForTransfer):
+    with must_fail(Token2022.MintRequiredForTransfer):
         alice.tx(T.transfer(10, source=a, destination=b, authority=alice))
 
 
@@ -96,7 +98,7 @@ def test_fee_mismatch():
     admin, alice, bob = funded(), funded(), funded()
     mint = fee_mint(admin, bps=100)
     a, b = open_ata(admin, alice, mint, 1_000), open_ata(admin, bob, mint)
-    with must_fail(TokenError.FeeMismatch):
+    with must_fail(Token2022.FeeMismatch):
         alice.tx(T.transfer_checked_with_fee(1_000, DEC, 1, source=a, mint=mint, destination=b,
                                              authority=alice))   # real fee is 10
     alice.tx(T.transfer_checked_with_fee(1_000, DEC, 10, source=a, mint=mint, destination=b,
@@ -109,7 +111,7 @@ def test_account_has_withheld_transfer_fees():
     a, b = open_ata(admin, alice, mint, 1_000), open_ata(admin, bob, mint)
     alice.tx(T.transfer_checked(1_000, DEC, source=a, mint=mint, destination=b, authority=alice))
     bob.tx(T.transfer_checked(990, DEC, source=b, mint=mint, destination=a, authority=bob))
-    with must_fail(TokenError.AccountHasWithheldTransferFees):
+    with must_fail(Token2022.AccountHasWithheldTransferFees):
         bob.tx(T.close_account(account=b, destination=bob, owner=bob))
 
 
@@ -117,7 +119,7 @@ def test_no_authority_exists():
     admin = funded()
     mint = make_mint(admin, [E.TransferFeeConfig],
                      lambda m: T.initialize_transfer_fee_config(None, None, 10, 100, mint=m))
-    with must_fail(TokenError.NoAuthorityExists):
+    with must_fail(Token2022.NoAuthorityExists):
         admin.tx(T.set_transfer_fee(20, 100, mint=mint, authority=admin))
 
 
@@ -130,7 +132,7 @@ def test_no_memo():
     a, b = open_ata(admin, alice, mint, 1_000), open_ata(admin, bob, mint)
     bob.tx(T.reallocate([E.MemoTransfer], account=b, payer=bob, owner=bob),
            T.enable_required_memo_transfers(account=b, owner=bob))
-    with must_fail(TokenError.NoMemo) as e:
+    with must_fail(Token2022.NoMemo) as e:
         alice.tx(T.transfer_checked(1, DEC, source=a, mint=mint, destination=b, authority=alice))
     assert e.value.code == 36
 
@@ -139,7 +141,7 @@ def test_immutable_owner():
     admin, alice = funded(), funded()
     mint = make_mint(admin)
     a = open_ata(admin, alice, mint)   # Token-2022 ATAs carry ImmutableOwner
-    with must_fail(TokenError.ImmutableOwner):
+    with must_fail(Token2022.ImmutableOwner):
         alice.tx(T.set_authority(AuthorityType.AccountOwner, Pubkey(9), account=a,
                                  authority=alice))
 
@@ -149,7 +151,7 @@ def test_non_transferable():
     mint = make_mint(admin, [E.NonTransferable],
                      lambda m: T.initialize_non_transferable_mint(mint=m))
     a, b = open_ata(admin, alice, mint, 100), open_ata(admin, bob, mint)
-    with must_fail(TokenError.NonTransferable):
+    with must_fail(Token2022.NonTransferable):
         alice.tx(T.transfer_checked(1, DEC, source=a, mint=mint, destination=b, authority=alice))
 
 
@@ -161,7 +163,7 @@ def test_mint_paused():
     mint = make_mint(admin, [E.Pausable], lambda m: T.initialize_pausable_config(admin, mint=m))
     a, b = open_ata(admin, alice, mint, 100), open_ata(admin, bob, mint)
     admin.tx(T.pause(mint=mint, authority=admin))
-    with must_fail(TokenError.MintPaused) as e:
+    with must_fail(Token2022.MintPaused) as e:
         alice.tx(T.transfer_checked(1, DEC, source=a, mint=mint, destination=b, authority=alice))
     assert e.value.code == 67
     admin.tx(T.resume(mint=mint, authority=admin))
@@ -173,7 +175,7 @@ def test_mint_has_supply():
     mint = make_mint(admin, [E.MintCloseAuthority],
                      lambda m: T.initialize_mint_close_authority(admin, mint=m))
     open_ata(admin, alice, mint, 5)
-    with must_fail(TokenError.MintHasSupply):
+    with must_fail(Token2022.MintHasSupply):
         admin.tx(T.close_account(account=mint, destination=admin, owner=admin))
 
 
@@ -183,7 +185,7 @@ def test_extension_type_mismatch():
     # GetAccountDataSize (tag 21, decode-only) accepts token-account extensions only
     get_size = Instruction(T.program_id, [AccountMeta(mint, False, False)],
                            bytes([21]) + int(E.TransferFeeConfig).to_bytes(2, "little"))
-    with must_fail(TokenError.ExtensionTypeMismatch):
+    with must_fail(Token2022.ExtensionTypeMismatch):
         admin.tx(get_size)
 
 
@@ -206,7 +208,7 @@ def guarded():
 def test_cpi_guard_transfer_blocked(guarded):
     admin, alice, bob, mint, a, b = guarded
     ix = T.transfer_checked(1, DEC, source=a, mint=mint, destination=b, authority=alice)
-    with must_fail(TokenError.CpiGuardTransferBlocked) as e:
+    with must_fail(Token2022.CpiGuardTransferBlocked) as e:
         alice.tx(via_cpi(ix))
     assert e.value.code == 42
     alice.tx(ix)   # a direct, non-CPI transfer is still allowed
@@ -215,14 +217,14 @@ def test_cpi_guard_transfer_blocked(guarded):
 @needs_forwarder
 def test_cpi_guard_burn_blocked(guarded):
     admin, alice, bob, mint, a, b = guarded
-    with must_fail(TokenError.CpiGuardBurnBlocked):
+    with must_fail(Token2022.CpiGuardBurnBlocked):
         alice.tx(via_cpi(T.burn_checked(1, DEC, account=a, mint=mint, authority=alice)))
 
 
 @needs_forwarder
 def test_cpi_guard_approve_blocked(guarded):
     admin, alice, bob, mint, a, b = guarded
-    with must_fail(TokenError.CpiGuardApproveBlocked):
+    with must_fail(Token2022.CpiGuardApproveBlocked):
         alice.tx(via_cpi(T.approve(1, source=a, delegate=bob, authority=alice)))
 
 
@@ -230,14 +232,14 @@ def test_cpi_guard_approve_blocked(guarded):
 def test_cpi_guard_close_account_blocked(guarded):
     admin, alice, bob, mint, a, b = guarded
     alice.tx(T.burn_checked(1_000, DEC, account=a, mint=mint, authority=alice))
-    with must_fail(TokenError.CpiGuardCloseAccountBlocked):
+    with must_fail(Token2022.CpiGuardCloseAccountBlocked):
         alice.tx(via_cpi(T.close_account(account=a, destination=bob, owner=alice)))
 
 
 @needs_forwarder
 def test_cpi_guard_set_authority_blocked(guarded):
     admin, alice, bob, mint, a, b = guarded
-    with must_fail(TokenError.CpiGuardSetAuthorityBlocked):
+    with must_fail(Token2022.CpiGuardSetAuthorityBlocked):
         alice.tx(via_cpi(T.set_authority(AuthorityType.CloseAccount, bob, account=a,
                                          authority=alice)))
 
@@ -245,7 +247,7 @@ def test_cpi_guard_set_authority_blocked(guarded):
 @needs_forwarder
 def test_cpi_guard_settings_locked(guarded):
     admin, alice, bob, mint, a, b = guarded
-    with must_fail(TokenError.CpiGuardSettingsLocked):
+    with must_fail(Token2022.CpiGuardSettingsLocked):
         alice.tx(via_cpi(T.disable_cpi_guard(account=a, owner=alice)))
 
 
@@ -258,23 +260,23 @@ def test_cpi_guard_owner_change_blocked():
                                        T.program_id, from_=alice, to=acct),
              T.initialize_account3(alice, account=acct, mint=mint),
              T.enable_cpi_guard(account=acct, owner=alice))
-    with must_fail(TokenError.CpiGuardOwnerChangeBlocked):
+    with must_fail(Token2022.CpiGuardOwnerChangeBlocked):
         alice.tx(T.set_authority(AuthorityType.AccountOwner, Pubkey(9), account=acct,
                                  authority=alice))
 
 
 # --------------------------------------------------------------------------- #
-# classic codes come out of Token-2022 under the same names
+# classic codes come out of Token-2022 as Token-2022's own classes
 # --------------------------------------------------------------------------- #
 def test_shared_codes_from_token_2022():
     admin, alice, bob = funded(), funded(), funded()
     mint = make_mint(admin)
     a, b = open_ata(admin, alice, mint, 5), open_ata(admin, bob, mint)
-    with must_fail(TokenError.InsufficientFunds):
+    with must_fail(Token2022.InsufficientFunds):
         alice.tx(T.transfer_checked(6, DEC, source=a, mint=mint, destination=b, authority=alice))
     admin.tx(T.freeze_account(account=a, mint=mint, authority=admin))
-    with must_fail(TokenError.AccountFrozen):
+    with must_fail(Token2022.AccountFrozen):
         alice.tx(T.transfer_checked(1, DEC, source=a, mint=mint, destination=b, authority=alice))
     svm.expire_blockhash()   # the same freeze again would otherwise be AlreadyProcessed
-    with must_fail(TokenError.InvalidState):
+    with must_fail(Token2022.InvalidState):
         admin.tx(T.freeze_account(account=a, mint=mint, authority=admin))
